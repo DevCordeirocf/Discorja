@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DiscorjaAPI, UpdateState } from '../shared/protocol';
+import { isHotkeyAction } from '../shared/hotkeys';
 
 const api: DiscorjaAPI = {
   framelessWindow: process.platform === 'win32',
@@ -19,6 +20,17 @@ const api: DiscorjaAPI = {
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (config) => ipcRenderer.invoke('config:save', config),
   getSources: () => ipcRenderer.invoke('capture:sources'),
+  getPrimaryScreenSource: () => ipcRenderer.invoke('capture:primary-source'),
+  getHotkeys: () => ipcRenderer.invoke('hotkeys:get'),
+  saveHotkeys: (settings) => ipcRenderer.invoke('hotkeys:save', settings),
+  pauseHotkeys: (paused) => ipcRenderer.invoke('hotkeys:pause', paused),
+  onHotkey: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, action: unknown) => {
+      if (isHotkeyAction(action)) callback(action);
+    };
+    ipcRenderer.on('hotkeys:trigger', listener);
+    return () => ipcRenderer.removeListener('hotkeys:trigger', listener);
+  },
   selectSource: (id, audio = false) =>
     ipcRenderer.invoke('capture:select', id, audio),
   startDiscordAudioCapture: () =>

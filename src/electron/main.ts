@@ -4,11 +4,13 @@ import {
   clipboard,
   desktopCapturer,
   dialog,
+  globalShortcut,
   ipcMain,
   net,
   powerSaveBlocker,
   protocol,
   powerMonitor,
+  screen,
   session,
   shell,
 } from 'electron';
@@ -36,6 +38,12 @@ import {
 } from './config';
 import { roomCode } from '../shared/validation';
 import { GROUP_INVITE } from '../shared/groups';
+import {
+  parseStoredHotkeys,
+  validateHotkeySettings,
+  type HotkeyAction,
+} from '../shared/hotkeys';
+import { GlobalHotkeys } from './hotkeys';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -72,6 +80,9 @@ let stoppingFilteredAudio = false;
 let filteredAudioStopPromise: Promise<void> | null = null;
 let powerBlock: number | undefined;
 let signalingUrl = DEFAULT_SIGNALING_URL;
+/** The address the person saved, without the environment override. */
+let savedSignalingUrl: string | undefined;
+let hotkeys: GlobalHotkeys | undefined;
 let iceServers: RTCIceServer[] = [];
 let updateState: UpdateState = {
   status: 'disabled',
@@ -348,6 +359,22 @@ function foreground(): boolean {
   );
 }
 
+async function writeSettings(): Promise<void> {
+  await writeFile(
+    path.join(app.getPath('userData'), 'settings.json'),
+    JSON.stringify({
+      ...(savedSignalingUrl ? { signalingUrl: savedSignalingUrl } : {}),
+      ...(hotkeys ? { hotkeys: hotkeys.state().settings } : {}),
+    }),
+    'utf8',
+  );
+}
+
+function sendHotkey(action: HotkeyAction): void {
+  if (window && !window.isDestroyed())
+    window.webContents.send('hotkeys:trigger', action);
+}
+
 function registerIpc() {
   const handle = (channel: string, callback: (...args: any[]) => unknown) => {
     ipcMain.handle(channel, (event, ...args) => {
@@ -407,12 +434,52 @@ function registerIpc() {
     const next = validateSignalingUrl(
       (config as { signalingUrl?: unknown }).signalingUrl,
     );
-    await writeFile(
-      path.join(app.getPath('userData'), 'settings.json'),
-      JSON.stringify({ signalingUrl: next }),
-      'utf8',
-    );
+    savedSignalingUrl = next;
+    await writeSettings();
     signalingUrl = next;
+  });
+  handle('hotkeys:get', () => hotkeys!.state());
+  handle('hotkeys:save', async (input: unknown) => {
+    const next = hotkeys!.apply(validateHotkeySettings(input));
+    await writeSettings();
+    return next;
+  });
+  handle('hotkeys:pause', (value: unknown) => {
+    if (typeof value !== 'boolean') throw new Error('Pedido inválido.');
+    hotkeys!.pause(value);
+  });
+  handle('capture:primary-source', async () => {
+    if (sourceRequests >= 2)
+      throw new Error('Aguarde a lista de telas terminar de atualizar.');
+    sourceRequests++;
+    const request = sourceQueue.then(async () => {
+      const screens = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 0, height: 0 },
+      });
+      const primaryId = String(screen.getPrimaryDisplay().id);
+      const source =
+        screens.find((item) => item.display_id === primaryId) ?? screens[0];
+      if (!source) throw new Error('Nenhuma tela disponível para transmitir.');
+      // The one-use capture grant still requires a known, fresh source.
+      knownSources = new Set([source.id]);
+      sourcesExpire = Date.now() + 60000;
+      return {
+        id: source.id,
+        name: source.name,
+        kind: 'screen' as const,
+        thumbnail: '',
+      };
+    });
+    sourceQueue = request.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      return await request;
+    } finally {
+      sourceRequests--;
+    }
   });
   handle('capture:sources', async () => {
     if (sourceRequests >= 2)
@@ -566,13 +633,26 @@ async function main() {
   powerMonitor.on('suspend', () => logs?.write({ event: 'power.suspend' }));
   powerMonitor.on('resume', () => logs?.write({ event: 'power.resume' }));
   const settingsPath = path.join(app.getPath('userData'), 'settings.json');
+  let storedSettings: Record<string, unknown> = {};
   try {
-    signalingUrl = validateSignalingUrl(
-      JSON.parse(await readFile(settingsPath, 'utf8')).signalingUrl,
-    );
+    const parsed: unknown = JSON.parse(await readFile(settingsPath, 'utf8'));
+    if (parsed && typeof parsed === 'object')
+      storedSettings = parsed as Record<string, unknown>;
+  } catch {
+    storedSettings = {};
+  }
+  try {
+    signalingUrl = validateSignalingUrl(storedSettings.signalingUrl);
+    savedSignalingUrl = signalingUrl;
   } catch {
     signalingUrl = DEFAULT_SIGNALING_URL;
   }
+  hotkeys = new GlobalHotkeys(
+    globalShortcut,
+    sendHotkey,
+    parseStoredHotkeys(storedSettings.hotkeys),
+  );
+  hotkeys.apply(hotkeys.state().settings);
   if (process.env.DISCORJA_SIGNALING_URL)
     signalingUrl = validateSignalingUrl(process.env.DISCORJA_SIGNALING_URL);
   try {
@@ -763,6 +843,7 @@ async function main() {
 }
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => hotkeys?.dispose());
 app.on('before-quit', (event) => {
   captureAuthorization.cancel();
   setSharing(false);

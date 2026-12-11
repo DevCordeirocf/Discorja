@@ -18,6 +18,8 @@ import {
 export const SETTINGS_SECTIONS = [
   { id: 'perfil', label: 'Perfil', icon: 'user' },
   { id: 'transmissao', label: 'Transmissão', icon: 'screen' },
+  { id: 'atalhos', label: 'Atalhos', icon: 'keyboard' },
+  { id: 'sons', label: 'Sons', icon: 'volume' },
   { id: 'conexao', label: 'Conexão', icon: 'globe' },
   { id: 'atualizacoes', label: 'Atualizações', icon: 'download' },
   { id: 'diagnostico', label: 'Diagnóstico', icon: 'activity' },
@@ -44,9 +46,11 @@ export interface SettingsViewProps {
   dirty: boolean;
   /** A photo is still being converted, so saving waits. */
   photoProcessing: boolean;
-  /** Perfil and Transmissão, rendered by their own views. */
+  /** Perfil, Transmissão, Atalhos and Sons, rendered by their own views. */
   profilePanel: ReactNode;
   qualityPanel: ReactNode;
+  hotkeysPanel: ReactNode;
+  soundsPanel: ReactNode;
 }
 
 const UPDATE_TEXT: Record<
@@ -263,6 +267,10 @@ function SettingsContent(props: SettingsViewProps) {
       return props.profilePanel;
     case 'transmissao':
       return props.qualityPanel;
+    case 'atalhos':
+      return props.hotkeysPanel;
+    case 'sons':
+      return props.soundsPanel;
     case 'conexao':
       return <ConnectionSection {...props} />;
     case 'atualizacoes':

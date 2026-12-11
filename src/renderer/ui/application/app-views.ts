@@ -106,6 +106,8 @@ export function createAppViews(deps: {
   getState(): AppViewState;
   root: HTMLElement;
   renderFeatureModal?(modal: AppModal): ReactNode;
+  renderHotkeysPanel?(): ReactNode;
+  renderSoundsPanel?(): ReactNode;
 }): {
   patchMetrics(): void;
   renderSettingsPage(): ReactNode;
@@ -171,6 +173,14 @@ export function createAppViews(deps: {
                 sharing: s.sharing,
                 status: s.qualityStatus,
               })
+            : null,
+        hotkeysPanel:
+          s.settingsSection === 'atalhos'
+            ? (deps.renderHotkeysPanel?.() ?? null)
+            : null,
+        soundsPanel:
+          s.settingsSection === 'sons'
+            ? (deps.renderSoundsPanel?.() ?? null)
             : null,
         profilePanel:
           s.settingsSection === 'perfil'
