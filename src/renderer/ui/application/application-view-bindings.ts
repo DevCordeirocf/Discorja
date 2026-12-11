@@ -191,6 +191,8 @@ export function createApplicationViewBindings(options: {
   renderHome(): ReactNode;
   renderSidebar(): ReactNode;
   renderFeatureModal(modal: AppModal): ReactNode;
+  renderHotkeysPanel(): ReactNode;
+  renderSoundsPanel(): ReactNode;
   updatePlayback(): void;
   syncPreviews(): void;
 }): {
@@ -209,6 +211,8 @@ export function createApplicationViewBindings(options: {
       };
     },
     renderFeatureModal: options.renderFeatureModal,
+    renderHotkeysPanel: options.renderHotkeysPanel,
+    renderSoundsPanel: options.renderSoundsPanel,
   });
 
   return {

@@ -67,6 +67,17 @@ export function createPreferenceStore(storage?: StorageLike) {
     },
     saveStreamPreferences: (preferences: StreamPreferences) =>
       write('discorja.stream-preferences', JSON.stringify(preferences)),
+    /** Raw saved sound settings; the sounds feature validates them. */
+    soundPreferences: (): unknown => {
+      try {
+        const saved = read('discorja.sound-preferences');
+        return saved ? JSON.parse(saved) : null;
+      } catch {
+        return null;
+      }
+    },
+    saveSoundPreferences: (preferences: object) =>
+      write('discorja.sound-preferences', JSON.stringify(preferences)),
     clearObsoletePreferences: (): void => {
       try {
         storage?.removeItem('discorja.preview-economy');

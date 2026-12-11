@@ -236,6 +236,17 @@ export interface DiscorjaAPI {
   getConfig(): Promise<AppConfig>;
   saveConfig(config: { signalingUrl: string }): Promise<void>;
   getSources(): Promise<CaptureSource[]>;
+  /** The primary monitor, ready for `selectSource`; it has no thumbnail. */
+  getPrimaryScreenSource(): Promise<CaptureSource>;
+  getHotkeys(): Promise<import('./hotkeys.js').HotkeyState>;
+  saveHotkeys(
+    settings: import('./hotkeys.js').HotkeySettings,
+  ): Promise<import('./hotkeys.js').HotkeyState>;
+  /** Pauses global shortcuts while a new key is recorded (at most 30 s). */
+  pauseHotkeys(paused: boolean): Promise<void>;
+  onHotkey(
+    callback: (action: import('./hotkeys.js').HotkeyAction) => void,
+  ): () => void;
   selectSource(id: string, audio?: boolean): Promise<void>;
   startDiscordAudioCapture(): Promise<number>;
   stopDiscordAudioCapture(): Promise<void>;

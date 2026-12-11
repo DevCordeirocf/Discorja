@@ -59,6 +59,18 @@ import { decideWhatsNew, entriesSince } from './features/whats-new/whats-new';
 import { bindExtraActions } from './ui/application/extra-actions';
 import { createAvatarCache } from './features/profile/avatar-cache';
 import { createGroupsFeature } from './features/groups/groups-feature';
+import { createHotkeyRunner, createHotkeySettings } from './features/hotkeys';
+import { HotkeySettingsPanel } from './views/hotkeys-settings';
+import {
+  createRoomSoundTracker,
+  createSoundPlayer,
+  normalizeSoundPreferences,
+  SOUND_CATEGORIES,
+  type RoomSoundSnapshot,
+  type SoundCategory,
+} from './features/sounds';
+import { SoundSettingsPanel } from './views/sound-settings';
+import { isHotkeyAction } from '../shared/hotkeys';
 import {
   AddGroupModal,
   GroupHome,
@@ -115,6 +127,11 @@ try {
   /* The interface still works without browser storage. */
 }
 const preferenceStore = createPreferenceStore(persistentStorage);
+let soundPreferences = normalizeSoundPreferences(
+  preferenceStore.soundPreferences(),
+);
+const soundPlayer = createSoundPlayer({ preferences: () => soundPreferences });
+const roomSounds = createRoomSoundTracker((cue) => soundPlayer.play(cue));
 const recordLog = createRendererLogger(api, () => sessionEpoch);
 bindRendererErrorLogging(recordLog);
 let nativeForeground = !api;
@@ -843,6 +860,60 @@ const settingsController = createAppSettingsController({
 const { saveSettings, applyPreferences, readQualityControls } =
   settingsController;
 
+const hotkeySettings = createHotkeySettings({
+  api,
+  notify,
+  render,
+  focus: (selector) =>
+    requestAnimationFrame(() =>
+      root.querySelector<HTMLElement>(selector)?.focus(),
+    ),
+});
+const hotkeyRunner = createHotkeyRunner({
+  api,
+  readiness: () =>
+    !room
+      ? 'no-room'
+      : room.role !== 'host'
+        ? 'not-host'
+        : busy || applyingPreferences
+          ? 'busy'
+          : 'ready',
+  isSharing: isLocalSharing,
+  systemAudioSupported: () => config.systemAudioSupported,
+  prepareSource: (source, includeAudio) => {
+    if (modal === 'sources') modal = null;
+    sources = [source];
+    sourcePage = 'screen';
+    selectedSource = source.id;
+    includeSystemAudio = includeAudio;
+    excludeDiscordAudio = false;
+  },
+  startSharing,
+  stopSharing: () => stopCaptureAction(),
+  notify,
+});
+api?.onHotkey((action) => void hotkeyRunner.run(action));
+void hotkeySettings.load();
+root.addEventListener('change', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  if (target.id === 'hotkeys-enabled')
+    hotkeySettings.setEnabled(target.checked);
+  if (target.id === 'sound-enabled')
+    updateSoundPreferences({ enabled: target.checked });
+  const category = SOUND_CATEGORIES.find(
+    (item) => target.id === `sound-category-${item}`,
+  );
+  if (category)
+    updateSoundPreferences({ category: [category, target.checked] });
+});
+root.addEventListener('input', (event) => {
+  const target = event.target;
+  if (target instanceof HTMLInputElement && target.id === 'sound-volume')
+    updateSoundPreferences({ volume: Number(target.value) });
+});
+
 const appViewController = createApplicationViewBindings({
   root,
   announcements,
@@ -963,6 +1034,10 @@ const appViewController = createApplicationViewBindings({
     const leaving = value === 'leave-group' ? groups.view().leaving : null;
     return leaving ? createElement(LeaveGroupModal, { group: leaving }) : null;
   },
+  renderHotkeysPanel: () =>
+    createElement(HotkeySettingsPanel, { view: hotkeySettings.view() }),
+  renderSoundsPanel: () =>
+    createElement(SoundSettingsPanel, { preferences: soundPreferences }),
   updatePlayback,
   syncPreviews,
 });
@@ -1104,6 +1179,18 @@ async function submitGroupForm(form: 'create' | 'join'): Promise<void> {
 }
 
 bindExtraActions(root, {
+  'record-hotkey': (button) => {
+    if (isHotkeyAction(button.dataset.hotkey))
+      hotkeySettings.startRecording(button.dataset.hotkey);
+  },
+  'clear-hotkey': (button) => {
+    if (isHotkeyAction(button.dataset.hotkey))
+      hotkeySettings.clear(button.dataset.hotkey);
+  },
+  'reset-hotkeys': () => hotkeySettings.restoreDefaults(),
+  'test-sound': () => {
+    soundPlayer.play('user-join', true);
+  },
   'select-group': (button) => {
     activePage = 'home';
     modal = null;
@@ -1179,7 +1266,55 @@ document.addEventListener('keydown', (event) => {
   root.querySelector<HTMLButtonElement>(`[data-action="${toggle}"]`)?.focus();
 });
 
+/** The room as the sound cues see it; `null` outside a room. */
+function roomSoundSnapshot(): RoomSoundSnapshot | null {
+  if (!room) return null;
+  const self = room.selfId;
+  const multi = multiState();
+  const sharingNow = isLocalSharing();
+  return {
+    roomKey: room.code,
+    ready: !!roomState || room.role === 'host',
+    others: roomState
+      ? roomState.participants
+          .map((person) => person.peerId)
+          .filter((id) => id !== self)
+      : [...viewers.keys()],
+    liveOthers: multi
+      ? multi.publications
+          .map((publication) => publication.publisherId)
+          .filter((id) => id !== self)
+      : room.role === 'viewer' && remoteSharing
+        ? [room.hostId ?? 'host']
+        : [],
+    sharing: sharingNow,
+    watchers: multi
+      ? (multi.publications.find(
+          (publication) => publication.publisherId === self,
+        )?.watchers ?? 0)
+      : [...viewers.values()].filter((viewer) => viewer.connected).length,
+  };
+}
+
+function updateSoundPreferences(
+  patch: Partial<Omit<typeof soundPreferences, 'categories'>> & {
+    category?: [SoundCategory, boolean];
+  },
+): void {
+  const { category, ...rest } = patch;
+  soundPreferences = normalizeSoundPreferences({
+    ...soundPreferences,
+    ...rest,
+    categories: category
+      ? { ...soundPreferences.categories, [category[0]]: category[1] }
+      : soundPreferences.categories,
+  });
+  preferenceStore.saveSoundPreferences(soundPreferences);
+  render();
+}
+
 function render(): void {
+  roomSounds.update(roomSoundSnapshot());
   if (activePage !== 'settings') profileDraft = null;
   checkWhatsNew();
   if (groupsReady) groups.setVisible(activePage === 'home');

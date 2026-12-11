@@ -184,6 +184,8 @@ describe('templates da interface', () => {
           photoProcessing: false,
           qualityPanel: createElement('p', null, 'qualidade'),
           profilePanel: createElement('p', null, 'perfil'),
+          hotkeysPanel: createElement('p', null, 'atalhos'),
+          soundsPanel: createElement('p', null, 'sons'),
           ...overrides,
         }),
       );
@@ -194,11 +196,16 @@ describe('templates da interface', () => {
     for (const section of [
       'perfil',
       'transmissao',
+      'atalhos',
+      'sons',
       'conexao',
       'atualizacoes',
       'diagnostico',
     ])
       expect(html).toContain(`data-section="${section}"`);
+    expect(html).not.toContain('<p>atalhos</p>');
+    expect(view({ section: 'atalhos' })).toContain('<p>atalhos</p>');
+    expect(view({ section: 'sons' })).toContain('<p>sons</p>');
     expect(html).toContain('data-section="transmissao" aria-current="page"');
     expect(html).toContain('<p>qualidade</p>');
     expect(html).not.toContain('<p>perfil</p>');

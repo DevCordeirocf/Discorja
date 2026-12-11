@@ -158,6 +158,8 @@ Não há conta, histórico de salas ou gravação automática. As salas são man
 | Código, participantes, estado e expiração | Memória de uma instância da sinalização, até encerrar/expirar ou reiniciar.                                     |
 | IP e contadores de proteção               | Memória do serviço durante o controle de conexões/tentativas, sem banco incluído.                               |
 | Endereço da sinalização                   | `settings.json` na pasta de dados do Electron, normalmente `%APPDATA%\Discorja`.                                |
+| Atalhos globais                           | `settings.json` (`hotkeys`): ativação e combinação de cada ação; desativados por padrão.                        |
+| Avisos sonoros                            | Armazenamento local da interface (`discorja.sound-preferences`): ligado, volume e tipos de aviso.               |
 | Nome e preferências de qualidade          | Armazenamento local da interface; não são enviados para uma conta. O nome informado entra no protocolo da sala. |
 | Servidores e credenciais ICE              | Ambiente do cliente ao iniciar e configuração em memória; não há editor/renovação automática.                   |
 | Quadros da tela                           | Captura e caminho de mídia WebRTC, direto ou via TURN; sem gravação automática pelo sistema.                    |
@@ -169,11 +171,21 @@ Escolher uma janela ou monitor concede aos participantes acesso ao conteúdo vis
 
 O som opcional do computador usa o loopback do Windows; a opção de exclusão do Discord troca essa faixa por captura WASAPI do áudio do sistema excluindo a árvore de processos do aplicativo Discord. O helper envia PCM localmente ao renderer, que o adapta a uma faixa WebRTC; não grava o conteúdo nem silencia a reprodução local. A captura só começa por ação do anfitrião. Se a API nativa falhar, o app permanece em vídeo sem áudio. O microfone continua negado; ver [áudio e Discord](audio.md). A câmera só é liberada, sem áudio, depois que a pessoa clica em **Abrir câmera** em Configurações › Perfil; o quadro tirado vira a foto de perfil, o fluxo é encerrado e nunca entra em uma transmissão.
 
+### Atalhos globais
+
+Configurações › Atalhos ativa atalhos que funcionam com o app minimizado: **Transmitir tela principal com áudio** (padrão `Ctrl+Alt+S`) e **Parar transmissão** (padrão `Ctrl+Alt+X`). Eles ficam desativados até a pessoa ligá-los, e pressionar a combinação conta como a ação explícita que inicia a captura. O processo principal registra as combinações com `globalShortcut` e envia ao renderer só o nome da ação (`hotkeys:trigger`); o renderer usa o mesmo fluxo do botão, que confere sala, papel, ocupação e limite de publicadores. A tela principal é obtida por `capture:primary-source`, que cria a mesma seleção curta de uso único exigida pelo seletor de fontes; o som do computador é incluído quando o Windows o oferece, sem a exclusão do Discord.
+
+As combinações são validadas em `src/shared/hotkeys.ts`, tanto ao gravar quanto em `hotkeys:save`: Ctrl ou Alt obrigatório, letras, números ou F1–F24, sem repetição, sem a tecla Windows, sem `Alt+F4` e sem `Ctrl+Alt` com teclas que viram caracteres de AltGr no ABNT2 (Q, W, E, C e números), a menos que Shift seja somado. Enquanto a pessoa grava uma combinação, `hotkeys:pause` desliga os atalhos por no máximo 30 segundos. Uma combinação já usada por outro programa aparece como indisponível. Atalhos globais deixam de chegar aos outros programas enquanto estiverem ativos.
+
+### Avisos sonoros
+
+Configurações › Sons controla avisos curtos tocados só no computador local: entrar e sair da sala, outra pessoa entrar ou sair, uma transmissão começar ou parar (inclusive a própria) e um novo espectador da sua transmissão. Os tons são sintetizados com Web Audio em `features/sounds/`; nenhum arquivo de som de terceiros é distribuído. O renderer compara o estado da sala a cada renderização (`roomSoundCues`) e toca no máximo um aviso por mudança, sem repetir o mesmo aviso em menos de 400 ms. Ao entrar numa sala, toca um único aviso de entrada, e não um por pessoa já presente. Os avisos vêm ligados, podem ser desligados por tipo e têm volume próprio, independente do volume de quem se assiste. Quando a transmissão inclui o som do computador, o loopback do Windows captura os avisos como qualquer outro som do sistema, e os espectadores também os ouvem.
+
 O aplicativo não inclui aprovação individual de novos participantes, senha adicional, recuperação de sala após reinício, emissão automática de credenciais TURN, múltiplos anfitriões, SFU ou transmissão de câmera. A interface mostra o estado da captura e mantém o controle de parar disponível durante a transmissão.
 
 ## Segurança do aplicativo e do serviço
 
-A janela usa sandbox, isolamento de contexto, `nodeIntegration` desativado e política de conteúdo restrita. O processo principal valida o remetente das chamadas IPC e aceita somente a interface local esperada. A ponte permite obter fontes, selecionar/cancelar captura, salvar endpoint, copiar código e consultar/aplicar atualização; ela não oferece execução genérica de comandos ou leitura arbitrária de arquivos.
+A janela usa sandbox, isolamento de contexto, `nodeIntegration` desativado e política de conteúdo restrita. O processo principal valida o remetente das chamadas IPC e aceita somente a interface local esperada. A ponte permite obter fontes (incluindo a tela principal), selecionar/cancelar captura, salvar endpoint e atalhos globais, copiar código e consultar/aplicar atualização; ela não oferece execução genérica de comandos ou leitura arbitrária de arquivos.
 
 A lista de fontes é gerada pelo processo principal. A seleção tem validade curta e uso controlado; a captura depende dessa seleção explícita e de solicitação de vídeo autorizada. O microfone é negado. A câmera só é aceita em pedidos de vídeo sem áudio, usados pelo editor de foto de perfil após ação explícita; ela não é uma fonte de compartilhamento. Navegação e abertura de conteúdo remoto não devem ser usadas para inserir código na interface privilegiada.
 
