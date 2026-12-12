@@ -78,6 +78,13 @@ export function createPreferenceStore(storage?: StorageLike) {
     },
     saveSoundPreferences: (preferences: object) =>
       write('discorja.sound-preferences', JSON.stringify(preferences)),
+    /** Best "Treino de mira" score on this computer. */
+    aimBest: (): number => {
+      const saved = Number(read('discorja.aim-best'));
+      return Number.isSafeInteger(saved) && saved > 0 ? saved : 0;
+    },
+    saveAimBest: (score: number) =>
+      write('discorja.aim-best', String(Math.max(0, Math.floor(score)))),
     clearObsoletePreferences: (): void => {
       try {
         storage?.removeItem('discorja.preview-economy');

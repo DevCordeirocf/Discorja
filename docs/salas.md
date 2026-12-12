@@ -23,6 +23,8 @@ O app envia a foto salva antes de seguir os grupos e a reenvia, junto com o nome
 
 O aplicativo oferece o protocolo 5 e, se o servidor for antigo, negocia o 4 na mesma conexão (`hello 5` → `PROTOCOL_MISMATCH` → `hello 4`). A retomada sempre usa o protocolo da sala.
 
+**Quadro da sala.** Salas com várias transmissões aceitam `board-open`, `board-close`, `board-paint` e `board-clear`; o servidor responde com `board-state` e `board-pixels` só para quem abriu o quadro. Servidores anteriores recusam essas mensagens, e o app avisa que o servidor precisa ser atualizado. Detalhes em [arquitetura.md](arquitetura.md#quadro-da-sala).
+
 **Fotos de perfil.** No protocolo 5 o `room-state` traz só `avatarId` (16 caracteres hexadecimais do SHA-256 da imagem, calculado pelo servidor). Cada app pede a imagem uma vez com `get-avatar {peerId, avatarId}` e recebe `participant-avatar {peerId, avatarId, avatar}`; o app confere o hash antes de usar. Aceita `data:image/jpeg|gif|webp;base64` com até 98.304 caracteres e, para GIF/WebP, no máximo 256 × 256 px. O tipo é conferido pelos bytes iniciais nos dois lados. GIFs maiores são reduzidos no app para até 128 px, 48 quadros e 6 segundos. Com `prefers-reduced-motion`, a interface mostra o primeiro quadro. Pedidos inválidos de foto são ignorados em silêncio e limitados a 40 por minuto por conexão; `update-profile` tem limite de 6 por minuto e não é reenviado quando nada mudou.
 
 **Grupos.** Um grupo é um convite `DJG1.<segredo>.<nome>` salvo somente nos aplicativos (até oito). O servidor recebe apenas `groupKey = SHA-256("discorja-group-v1|" + segredo)`:

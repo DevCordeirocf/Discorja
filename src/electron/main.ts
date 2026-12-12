@@ -448,7 +448,7 @@ function registerIpc() {
     if (typeof value !== 'boolean') throw new Error('Pedido inválido.');
     hotkeys!.pause(value);
   });
-  handle('capture:primary-source', async () => {
+  handle('capture:pointer-source', async () => {
     if (sourceRequests >= 2)
       throw new Error('Aguarde a lista de telas terminar de atualizar.');
     sourceRequests++;
@@ -457,9 +457,15 @@ function registerIpc() {
         types: ['screen'],
         thumbnailSize: { width: 0, height: 0 },
       });
+      // The monitor under the mouse: where the person is looking right now.
+      const pointerId = String(
+        screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
+      );
       const primaryId = String(screen.getPrimaryDisplay().id);
       const source =
-        screens.find((item) => item.display_id === primaryId) ?? screens[0];
+        screens.find((item) => item.display_id === pointerId) ??
+        screens.find((item) => item.display_id === primaryId) ??
+        screens[0];
       if (!source) throw new Error('Nenhuma tela disponível para transmitir.');
       // The one-use capture grant still requires a known, fresh source.
       knownSources = new Set([source.id]);

@@ -1,3 +1,4 @@
+import { BOARD_UPDATE_LIMIT, decodeBoard, isBoardPixelList } from './board.js';
 import type { IceCandidate, ServerMessage, SignalPayload } from './protocol.js';
 import { decodeBase64Prefix, sniffImage } from './image-magic.js';
 
@@ -89,6 +90,9 @@ export function signal(v: unknown): v is SignalPayload {
         keys(v, ['type', 'candidate']) &&
         candidate(v.candidate);
 }
+const boardPeople = (value: unknown) =>
+  Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 1000;
+
 export function isServerMessage(v: unknown): v is ServerMessage {
   if (!object(v)) return false;
   const identity = () => roomCode(v.code) && peerId(v.selfId);
@@ -388,6 +392,18 @@ export function isServerMessage(v: unknown): v is ServerMessage {
         keys(v, ['type', 'code', 'message']) &&
         text(v.code, 64) &&
         text(v.message, 512)
+      );
+    case 'board-state':
+      return (
+        keys(v, ['type', 'cells', 'people']) &&
+        decodeBoard(v.cells) !== undefined &&
+        boardPeople(v.people)
+      );
+    case 'board-pixels':
+      return (
+        keys(v, ['type', 'pixels', 'people']) &&
+        isBoardPixelList(v.pixels, BOARD_UPDATE_LIMIT) &&
+        boardPeople(v.people)
       );
     default:
       return false;

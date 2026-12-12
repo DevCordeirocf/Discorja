@@ -78,6 +78,12 @@ import {
   groupInitials,
 } from './views/groups';
 import { createElement } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { createAimSounds, createAimTrainer } from './features/aim-trainer';
+import { AIM_TRAINER_CLASSES, AimTrainerView } from './views/aim-trainer';
+import { createRoomBoard } from './features/room-board';
+import { ROOM_BOARD_CLASSES, RoomBoardView } from './views/room-board';
 import type { RoomParticipant } from '../shared/protocol';
 import { MAX_LOCAL_GROUPS } from '../shared/groups';
 import { DISPLAY_NAME_MAX } from '../shared/validation';
@@ -132,6 +138,52 @@ let soundPreferences = normalizeSoundPreferences(
 );
 const soundPlayer = createSoundPlayer({ preferences: () => soundPreferences });
 const roomSounds = createRoomSoundTracker((cue) => soundPlayer.play(cue));
+/** Everything a full-window layer makes inert; the window controls stay usable. */
+const appLayers = (layerClass: string) =>
+  Array.from(document.body.children).filter(
+    (element): element is HTMLElement =>
+      element instanceof HTMLElement &&
+      element.id !== 'window-chrome' &&
+      !element.classList.contains(layerClass),
+  );
+const aimSounds = createAimSounds({ preferences: () => soundPreferences });
+const aimTrainer = createAimTrainer({
+  host: document.body,
+  background: () => appLayers('aim-trainer'),
+  mountView: (element) => {
+    const viewRoot = createRoot(element);
+    return {
+      // Synchronous, so the trainer can focus the buttons it just drew.
+      render: (state) =>
+        flushSync(() => viewRoot.render(createElement(AimTrainerView, state))),
+      unmount: () => viewRoot.unmount(),
+    };
+  },
+  classes: AIM_TRAINER_CLASSES,
+  loadBest: () => preferenceStore.aimBest(),
+  saveBest: (score) => preferenceStore.saveAimBest(score),
+  reducedMotion: () =>
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  sound: (sound, combo) => aimSounds.play(sound, combo),
+});
+const roomBoard = createRoomBoard({
+  host: document.body,
+  background: () => appLayers('room-board'),
+  mountView: (element) => {
+    const viewRoot = createRoot(element);
+    return {
+      render: (state) =>
+        flushSync(() => viewRoot.render(createElement(RoomBoardView, state))),
+      unmount: () => viewRoot.unmount(),
+    };
+  },
+  classes: ROOM_BOARD_CLASSES,
+  send: (message) => send(message),
+  notify: (text) => notify(text, 'error'),
+  sound: (kind) => aimSounds.play(kind),
+  reducedMotion: () =>
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+});
 const recordLog = createRendererLogger(api, () => sessionEpoch);
 bindRendererErrorLogging(recordLog);
 let nativeForeground = !api;
@@ -694,10 +746,21 @@ const { connectRoom } = createConnectionController({
   beginSession: () => ++sessionEpoch,
   isCurrentSession: (epoch) => epoch === sessionEpoch,
   onMessage: (message) => {
-    // Avatars are a side channel; room logic never sees them.
+    // Avatars and the room board are side channels; room logic never sees them.
     if (message.type === 'participant-avatar')
       void avatarCache.receive(message);
-    else onMessage(message);
+    else if (message.type === 'board-state' || message.type === 'board-pixels')
+      roomBoard.receive(message);
+    else if (
+      message.type === 'error' &&
+      roomBoard.handleError(message.code, message.message)
+    )
+      return;
+    else {
+      onMessage(message);
+      if (message.type === 'room-state' && message.reason === 'resumed')
+        roomBoard.resumed();
+    }
   },
   recordLog,
   render,
@@ -1188,6 +1251,8 @@ bindExtraActions(root, {
       hotkeySettings.clear(button.dataset.hotkey);
   },
   'reset-hotkeys': () => hotkeySettings.restoreDefaults(),
+  'open-aim-trainer': () => aimTrainer.open(),
+  'open-room-board': () => roomBoard.open(),
   'test-sound': () => {
     soundPlayer.play('user-join', true);
   },
@@ -1313,8 +1378,25 @@ function updateSoundPreferences(
   render();
 }
 
+/** Ties the room board to the current room and connection. */
+function syncRoomBoard(): void {
+  const state = multiState();
+  if (!state || !room) {
+    roomBoard.setRoom(null);
+    return;
+  }
+  const self = state.participants.find(
+    (person) => person.peerId === state.selfId,
+  );
+  roomBoard.setRoom({
+    key: `${sessionEpoch}:${state.code}:${state.selfId}`,
+    canClear: self?.role === 'owner' || self?.role === 'moderator',
+  });
+}
+
 function render(): void {
   roomSounds.update(roomSoundSnapshot());
+  syncRoomBoard();
   if (activePage !== 'settings') profileDraft = null;
   checkWhatsNew();
   if (groupsReady) groups.setVisible(activePage === 'home');

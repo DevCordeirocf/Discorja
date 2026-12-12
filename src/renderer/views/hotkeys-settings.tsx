@@ -1,6 +1,8 @@
 import {
   acceleratorKeys,
+  acceleratorSpoken,
   HOTKEY_ACTIONS,
+  hotkeyWarning,
   HOTKEY_LABELS,
   type HotkeyAction,
 } from '../../shared/hotkeys';
@@ -25,7 +27,7 @@ function Keys(props: { accelerator: string }) {
   return (
     <span className="flex items-center gap-1" aria-hidden="true">
       {keys.map((key, index) => (
-        <span key={key} className="flex items-center gap-1">
+        <span key={`${index}-${key}`} className="flex items-center gap-1">
           {index > 0 && <span className="text-[12px] text-faint">+</span>}
           <kbd className={KBD}>{key}</kbd>
         </span>
@@ -40,9 +42,8 @@ function HotkeyRow(props: { view: HotkeySettingsView; action: HotkeyAction }) {
   const accelerator = view.settings.bindings[action];
   const recording = view.recording === action;
   const status = view.status[action];
-  const spoken = accelerator
-    ? acceleratorKeys(accelerator).join(' + ')
-    : 'sem atalho';
+  const spoken = accelerator ? acceleratorSpoken(accelerator) : 'sem atalho';
+  const warning = hotkeyWarning(accelerator);
   const disabled = !view.available || view.saving;
   // Keys and two buttons are wider than other controls, so they wrap below
   // the text instead of squeezing it in narrow windows.
@@ -53,6 +54,11 @@ function HotkeyRow(props: { view: HotkeySettingsView; action: HotkeyAction }) {
           {label.title}
         </span>
         <small className={ROW_NOTE}>{label.note}</small>
+        {warning && (
+          <small className="text-[12px] leading-[17px] text-[#f0d28a]">
+            {warning}
+          </small>
+        )}
         {view.settings.enabled && status === 'unavailable' && (
           <small className="text-[12px] leading-[17px] text-[#f0a8b8]">
             Outro programa já usa esta combinação.
@@ -62,7 +68,7 @@ function HotkeyRow(props: { view: HotkeySettingsView; action: HotkeyAction }) {
       <div className="flex flex-wrap items-center gap-2">
         {recording ? (
           <span className="text-[13px] text-[#d2c4ff]" aria-hidden="true">
-            Pressione a combinação…
+            Pressione a tecla ou combinação…
           </span>
         ) : (
           <Keys accelerator={accelerator} />
@@ -76,7 +82,7 @@ function HotkeyRow(props: { view: HotkeySettingsView; action: HotkeyAction }) {
           aria-describedby={`hotkey-${action}-title`}
           aria-label={
             recording
-              ? `Gravando atalho para ${label.title}. Pressione a combinação ou Esc para cancelar.`
+              ? `Gravando atalho para ${label.title}. Pressione a tecla ou combinação, ou Esc para cancelar.`
               : `Alterar atalho de ${label.title}, atual: ${spoken}`
           }
           disabled={disabled}
@@ -104,18 +110,17 @@ export function HotkeySettingsPanel(props: { view: HotkeySettingsView }) {
     <SettingsSection
       id="settings-hotkeys-heading"
       title="Atalhos"
-      description="Funcionam mesmo com o Discorja minimizado ou atrás de um jogo."
+      description="Funciona mesmo com o Discorja minimizado ou atrás de um jogo."
     >
       <SettingsGroup>
         <SettingsRow
           copy={
             <>
               <label className={ROW_TITLE} htmlFor="hotkeys-enabled">
-                Ativar atalhos globais
+                Ativar atalho global
               </label>
               <small className={ROW_NOTE}>
-                Enquanto ativos, essas combinações deixam de chegar aos outros
-                programas.
+                Enquanto ativo, o atalho deixa de chegar aos outros programas.
               </small>
             </>
           }
@@ -129,7 +134,7 @@ export function HotkeySettingsPanel(props: { view: HotkeySettingsView }) {
         />
       </SettingsGroup>
       <GroupTitle>Transmissão</GroupTitle>
-      <SettingsGroup label="Atalhos de transmissão">
+      <SettingsGroup label="Atalho de transmissão">
         {HOTKEY_ACTIONS.map((action) => (
           <HotkeyRow key={action} view={view} action={action} />
         ))}
@@ -146,7 +151,7 @@ export function HotkeySettingsPanel(props: { view: HotkeySettingsView }) {
           data-action="reset-hotkeys"
           disabled={!view.available || view.saving}
         >
-          Restaurar padrões
+          Restaurar padrão
         </button>
       </div>
     </SettingsSection>
