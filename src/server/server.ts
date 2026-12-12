@@ -1,3 +1,4 @@
+import { createRoomBoard, type RoomBoard } from './room-board.js';
 import {
   randomInt,
   randomUUID,
@@ -99,7 +100,13 @@ interface Room {
   viewers: Map<string, Client>;
   expiresAt: number;
   sharing: boolean;
+  /** "Quadro da sala", created when someone first opens it. */
+  board?: RoomBoard;
+  boardTimer?: NodeJS.Timeout;
 }
+
+/** Board changes are sent to the room in batches at this interval. */
+const BOARD_FLUSH_MS = 100;
 
 /** Create an unbound HTTP/WebSocket service. The caller owns server.listen(port, host). */
 export function createSignalingServer(options: SignalingOptions = {}): {
@@ -218,6 +225,19 @@ export function createSignalingServer(options: SignalingOptions = {}): {
     send(client, { type: 'error', code, message });
   };
   const members = (room: Room) => [room.host, ...room.viewers.values()];
+  const flushBoard = (room: Room) => {
+    room.boardTimer = undefined;
+    const board = room.board;
+    const update = board?.flush();
+    if (!board || !update) return;
+    for (const member of members(room))
+      if (board.has(member.id)) send(member, update);
+  };
+  const scheduleBoard = (room: Room) => {
+    if (room.boardTimer || !rooms.has(room.code)) return;
+    room.boardTimer = setTimeout(() => flushBoard(room), BOARD_FLUSH_MS);
+    room.boardTimer.unref?.();
+  };
   const digest = (value: string) =>
     createHash('sha256').update(value).digest('hex');
   /** Keeps only avatars the room's protocol can carry; the bytes are re-checked. */
@@ -452,6 +472,9 @@ export function createSignalingServer(options: SignalingOptions = {}): {
     reason: 'host-left' | 'host-closed' | 'expired',
   ) => {
     if (!rooms.delete(room.code)) return;
+    clearTimeout(room.boardTimer);
+    room.boardTimer = undefined;
+    room.board = undefined;
     log({
       event: 'room.ended',
       details: {
@@ -487,6 +510,10 @@ export function createSignalingServer(options: SignalingOptions = {}): {
     }
     client.room = undefined;
     room.moderators.delete(client.id);
+    if (room.board?.has(client.id)) {
+      room.board.close(client.id);
+      scheduleBoard(room);
+    }
     if (room.protocol >= 3) {
       removePublication(room, client.id);
       client.watching = null;
@@ -806,11 +833,13 @@ export function createSignalingServer(options: SignalingOptions = {}): {
         }
         return;
       }
-      logRequest('websocket-message', message.type, {
-        clientProtocol:
-          message.type === 'hello' ? message.protocol : client.protocol,
-        roomId: client.room?.logId,
-      });
+      // Painting sends several messages a second; it is not logged one by one.
+      if (message.type !== 'board-paint')
+        logRequest('websocket-message', message.type, {
+          clientProtocol:
+            message.type === 'hello' ? message.protocol : client.protocol,
+          roomId: client.room?.logId,
+        });
       if (message.type === 'hello') {
         if (client.room || ![2, 3, 4, 5, 6].includes(message.protocol)) {
           error(
@@ -1205,6 +1234,49 @@ export function createSignalingServer(options: SignalingOptions = {}): {
       const isOwner = room.owner === client;
       const canModerate = isOwner || room.moderators.has(client.id);
       switch (message.type) {
+        case 'board-open':
+        case 'board-close':
+        case 'board-paint':
+        case 'board-clear': {
+          if (room.protocol < 3) {
+            error(
+              client,
+              'PROTOCOL_MISMATCH',
+              'O quadro precisa de uma sala com várias transmissões.',
+            );
+            return;
+          }
+          if (message.type === 'board-open') {
+            room.board ??= createRoomBoard(now);
+            send(client, room.board.open(client.id));
+            scheduleBoard(room);
+            return;
+          }
+          const board = room.board;
+          if (!board?.has(client.id)) {
+            if (message.type !== 'board-close')
+              error(client, 'BOARD_CLOSED', 'Abra o quadro da sala primeiro.');
+            return;
+          }
+          if (message.type === 'board-close') {
+            board.close(client.id);
+            scheduleBoard(room);
+            return;
+          }
+          if (message.type === 'board-clear') {
+            if (!canModerate) {
+              error(
+                client,
+                'FORBIDDEN',
+                'Só quem administra a sala pode limpar o quadro.',
+              );
+              return;
+            }
+            board.clear();
+          } else if (board.paint(client.id, message.pixels) === 0) return;
+          scheduleBoard(room);
+          return;
+        }
         case 'get-avatar': {
           // Avatars are best effort: anything unexpected is silently dropped.
           const target = members(room).find(

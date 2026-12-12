@@ -3,7 +3,7 @@
  * the accelerator format shared by the main process and the renderer.
  */
 
-export const HOTKEY_ACTIONS = ['share-primary', 'stop-share'] as const;
+export const HOTKEY_ACTIONS = ['toggle-share'] as const;
 
 export type HotkeyAction = (typeof HOTKEY_ACTIONS)[number];
 
@@ -11,13 +11,9 @@ export const HOTKEY_LABELS: Record<
   HotkeyAction,
   { title: string; note: string }
 > = {
-  'share-primary': {
-    title: 'Transmitir tela principal com áudio',
-    note: 'Começa a transmitir o monitor principal, com o som do computador quando disponível.',
-  },
-  'stop-share': {
-    title: 'Parar transmissão',
-    note: 'Encerra a sua transmissão. A sala continua aberta.',
+  'toggle-share': {
+    title: 'Ligar ou desligar a transmissão',
+    note: 'Transmite a tela onde está o mouse, com o som do computador quando disponível. Pressione de novo para parar.',
   },
 };
 
@@ -38,22 +34,111 @@ export interface HotkeyState {
 
 export const DEFAULT_HOTKEYS: HotkeySettings = {
   enabled: false,
-  bindings: {
-    'share-primary': 'Ctrl+Alt+S',
-    'stop-share': 'Ctrl+Alt+X',
-  },
+  bindings: { 'toggle-share': 'Ctrl+Alt+S' },
 };
 
 const MODIFIERS = ['Ctrl', 'Alt', 'Shift'] as const;
 type Modifier = (typeof MODIFIERS)[number];
 
-const KEY = /^(?:[A-Z]|[0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$/;
+/** Keys by their Electron accelerator name, with the text shown to people. */
+const NAMED_KEYS: Record<string, string> = {
+  Space: 'Espaço',
+  Enter: 'Enter',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Insert: 'Insert',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'Page Up',
+  PageDown: 'Page Down',
+  Up: '↑',
+  Down: '↓',
+  Left: '←',
+  Right: '→',
+  Tab: 'Tab',
+  Escape: 'Esc',
+  PrintScreen: 'Print Screen',
+  Scrolllock: 'Scroll Lock',
+  numadd: 'Num +',
+  numsub: 'Num −',
+  nummult: 'Num *',
+  numdiv: 'Num /',
+  numdec: 'Num ,',
+  MediaPlayPause: 'Play/Pause',
+  MediaNextTrack: 'Próxima faixa',
+  MediaPreviousTrack: 'Faixa anterior',
+  MediaStop: 'Parar mídia',
+  VolumeUp: 'Volume +',
+  VolumeDown: 'Volume −',
+  VolumeMute: 'Mudo',
+};
+for (let digit = 0; digit <= 9; digit++)
+  NAMED_KEYS[`num${digit}`] = `Num ${digit}`;
+
+/** Names read by screen readers where the visible label is a symbol. */
+const SPOKEN_KEYS: Record<string, string> = {
+  Up: 'seta para cima',
+  Down: 'seta para baixo',
+  Left: 'seta para a esquerda',
+  Right: 'seta para a direita',
+  numsub: 'Num menos',
+  VolumeDown: 'Volume menos',
+};
+
+/** Physical keys (`KeyboardEvent.code`) that are not letters, digits or F-keys. */
+const CODE_KEYS: Record<string, string> = {
+  Space: 'Space',
+  Enter: 'Enter',
+  NumpadEnter: 'Enter',
+  Backspace: 'Backspace',
+  Delete: 'Delete',
+  Insert: 'Insert',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  Tab: 'Tab',
+  Escape: 'Escape',
+  PrintScreen: 'PrintScreen',
+  ScrollLock: 'Scrolllock',
+  NumpadAdd: 'numadd',
+  NumpadSubtract: 'numsub',
+  NumpadMultiply: 'nummult',
+  NumpadDivide: 'numdiv',
+  NumpadDecimal: 'numdec',
+  MediaPlayPause: 'MediaPlayPause',
+  MediaTrackNext: 'MediaNextTrack',
+  MediaTrackPrevious: 'MediaPreviousTrack',
+  MediaStop: 'MediaStop',
+  AudioVolumeUp: 'VolumeUp',
+  AudioVolumeDown: 'VolumeDown',
+  AudioVolumeMute: 'VolumeMute',
+};
+
+const SIMPLE_KEY = /^(?:[A-Z]|[0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$/;
+const FUNCTION_KEY = /^F(?:[1-9]|1[0-9]|2[0-4])$/;
+
+/** Canonical key name, matched without regard to case, or `undefined`. */
+function canonicalKey(value: string): string | undefined {
+  const upper = value.toUpperCase();
+  if (SIMPLE_KEY.test(upper)) return upper;
+  return Object.keys(NAMED_KEYS).find(
+    (name) => name.toLowerCase() === value.toLowerCase(),
+  );
+}
 
 /**
  * Ctrl+Alt is AltGr on Windows. On ABNT2 and other layouts these keys type
  * characters with AltGr, so a global shortcut would stop people typing them.
  */
 const ALTGR_KEYS = new Set(['Q', 'W', 'E', 'C', ...'0123456789']);
+
+const UNSUPPORTED_KEY =
+  'Essa tecla não pode ser usada como atalho. Teclas de pontuação e a tecla Windows não são aceitas.';
 
 export class HotkeyError extends Error {}
 
@@ -65,40 +150,58 @@ export function isHotkeyAction(value: unknown): value is HotkeyAction {
 }
 
 /**
- * Returns the canonical accelerator (`Ctrl+Alt+S`), `''` for no shortcut,
- * or throws a `HotkeyError` with a message for the person.
+ * Returns the canonical accelerator (`Ctrl+Alt+S`, `F9`, `MediaPlayPause`),
+ * `''` for no shortcut, or throws a `HotkeyError` with a message for the
+ * person. Any supported key may be used alone; only combinations Windows
+ * keeps for itself are refused.
  */
 export function normalizeAccelerator(value: unknown): string {
   if (value === '') return '';
   if (typeof value !== 'string' || value.length > 40)
     throw new HotkeyError('Atalho inválido.');
   const parts = value.split('+').map((part) => part.trim());
-  const key = parts.pop()?.toUpperCase() ?? '';
+  const key = canonicalKey(parts.pop() ?? '');
   const modifiers = new Set<Modifier>();
   for (const part of parts) {
     const modifier = MODIFIERS.find(
       (name) => name.toLowerCase() === part.toLowerCase(),
     );
     if (!modifier || modifiers.has(modifier))
-      throw new HotkeyError('Atalho inválido.');
+      throw new HotkeyError(modifier ? 'Atalho inválido.' : UNSUPPORTED_KEY);
     modifiers.add(modifier);
   }
-  if (!KEY.test(key))
-    throw new HotkeyError('Use uma letra, um número ou uma tecla de F1 a F24.');
-  if (!modifiers.has('Ctrl') && !modifiers.has('Alt'))
-    throw new HotkeyError('Combine a tecla com Ctrl ou Alt.');
-  if (
-    modifiers.has('Ctrl') &&
-    modifiers.has('Alt') &&
-    !modifiers.has('Shift') &&
-    ALTGR_KEYS.has(key)
-  )
+  if (!key) throw new HotkeyError(UNSUPPORTED_KEY);
+  const ctrl = modifiers.has('Ctrl');
+  const alt = modifiers.has('Alt');
+  if ((key === 'Tab' || key === 'Escape') && !modifiers.size)
     throw new HotkeyError(
-      'Essa combinação equivale a AltGr e atrapalharia a digitação. Acrescente Shift ou escolha outra tecla.',
+      'Tab e Esc sozinhos ficam livres para navegar. Combine com Ctrl, Alt ou Shift.',
     );
-  if (key === 'F4' && modifiers.has('Alt'))
-    throw new HotkeyError('Alt+F4 é reservado pelo Windows.');
+  if (
+    (alt && (key === 'F4' || key === 'Tab' || key === 'Escape')) ||
+    (ctrl && key === 'Escape') ||
+    (ctrl && alt && key === 'Delete')
+  )
+    throw new HotkeyError('Essa combinação é reservada pelo Windows.');
   return [...MODIFIERS.filter((name) => modifiers.has(name)), key].join('+');
+}
+
+/**
+ * A note for accelerators that work but take a key away from typing or from
+ * other programs. Returns `undefined` when there is nothing to warn about.
+ */
+export function hotkeyWarning(accelerator: string): string | undefined {
+  if (!accelerator) return undefined;
+  const parts = accelerator.split('+');
+  const key = parts.pop()!;
+  const ctrl = parts.includes('Ctrl');
+  const alt = parts.includes('Alt');
+  const shift = parts.includes('Shift');
+  if (ctrl && alt && !shift && ALTGR_KEYS.has(key))
+    return 'Ctrl+Alt com essa tecla equivale a AltGr: em teclados ABNT2 o caractere dela deixa de ser digitado enquanto o atalho estiver ativo.';
+  if (!ctrl && !alt && !FUNCTION_KEY.test(key))
+    return 'Enquanto o atalho estiver ativo, essa tecla deixa de funcionar nos outros programas, inclusive para digitar.';
+  return undefined;
 }
 
 /** Validates settings received from the renderer; throws on any problem. */
@@ -123,10 +226,23 @@ export function validateHotkeySettings(value: unknown): HotkeySettings {
   return { enabled, bindings: result };
 }
 
+/**
+ * Version 0.x kept separate "share primary screen" and "stop" shortcuts; the
+ * first becomes the toggle, so people keep the combination they chose.
+ */
+function migrateStored(value: unknown): unknown {
+  if (!value || typeof value !== 'object') return value;
+  const { enabled, bindings } = value as Record<string, unknown>;
+  if (!bindings || typeof bindings !== 'object') return value;
+  const old = bindings as Record<string, unknown>;
+  if (!('share-primary' in old) || 'toggle-share' in old) return value;
+  return { enabled, bindings: { 'toggle-share': old['share-primary'] } };
+}
+
 /** Reads stored settings; anything unreadable falls back to the defaults. */
 export function parseStoredHotkeys(value: unknown): HotkeySettings {
   try {
-    return validateHotkeySettings(value);
+    return validateHotkeySettings(migrateStored(value));
   } catch {
     return {
       enabled: DEFAULT_HOTKEYS.enabled,
@@ -162,12 +278,10 @@ export function acceleratorFromKeyboard(event: {
   const key =
     /^Key([A-Z])$/.exec(event.code)?.[1] ??
     /^Digit([0-9])$/.exec(event.code)?.[1] ??
-    /^(F(?:[1-9]|1[0-9]|2[0-4]))$/.exec(event.code)?.[1];
-  if (!key)
-    return {
-      kind: 'invalid',
-      message: 'Use uma letra, um número ou uma tecla de F1 a F24.',
-    };
+    /^(F(?:[1-9]|1[0-9]|2[0-4]))$/.exec(event.code)?.[1] ??
+    /^Numpad([0-9])$/.exec(event.code)?.[1]?.replace(/^/, 'num') ??
+    CODE_KEYS[event.code];
+  if (!key) return { kind: 'invalid', message: UNSUPPORTED_KEY };
   const parts = [
     event.ctrlKey && 'Ctrl',
     event.altKey && 'Alt',
@@ -184,7 +298,17 @@ export function acceleratorFromKeyboard(event: {
   }
 }
 
-/** The keys of an accelerator, for display and screen readers. */
+/** The keys of an accelerator as shown to people. */
 export function acceleratorKeys(accelerator: string): string[] {
-  return accelerator ? accelerator.split('+') : [];
+  return accelerator
+    ? accelerator.split('+').map((part) => NAMED_KEYS[part] ?? part)
+    : [];
+}
+
+/** The keys of an accelerator for screen readers. */
+export function acceleratorSpoken(accelerator: string): string {
+  return accelerator
+    .split('+')
+    .map((part) => SPOKEN_KEYS[part] ?? NAMED_KEYS[part] ?? part)
+    .join(' + ');
 }

@@ -27,16 +27,13 @@ const READINESS_TEXT: Record<Exclude<ShareReadiness, 'ready'>, string> = {
 /**
  * Runs the action of a global shortcut through the same capture flow as the
  * buttons, so role, busy state and publisher limits are still checked there.
+ * The single shortcut starts a transmission of the screen under the mouse,
+ * or stops the one already running.
  */
 export function createHotkeyRunner(deps: HotkeyRunnerDeps) {
   let starting = false;
 
-  async function sharePrimary(): Promise<void> {
-    if (starting || !deps.api) return;
-    if (deps.isSharing()) {
-      deps.notify('Você já está transmitindo.', 'info');
-      return;
-    }
+  async function start(): Promise<void> {
     const readiness = deps.readiness();
     if (readiness !== 'ready') {
       deps.notify(READINESS_TEXT[readiness], 'info');
@@ -46,9 +43,12 @@ export function createHotkeyRunner(deps: HotkeyRunnerDeps) {
     try {
       let source: CaptureSource;
       try {
-        source = await deps.api.getPrimaryScreenSource();
+        source = await deps.api!.getPointerScreenSource();
       } catch {
-        deps.notify('Não foi possível encontrar a tela principal.', 'error');
+        deps.notify(
+          'Não foi possível encontrar a tela para transmitir.',
+          'error',
+        );
         return;
       }
       // The room or role may have changed while Windows listed the screens.
@@ -59,8 +59,8 @@ export function createHotkeyRunner(deps: HotkeyRunnerDeps) {
       if (deps.isSharing())
         deps.notify(
           audio
-            ? 'Transmitindo a tela principal com áudio.'
-            : 'Transmitindo a tela principal.',
+            ? 'Transmitindo a tela onde está o mouse, com áudio.'
+            : 'Transmitindo a tela onde está o mouse.',
           'success',
         );
     } finally {
@@ -69,19 +69,15 @@ export function createHotkeyRunner(deps: HotkeyRunnerDeps) {
   }
 
   function stop(): void {
-    if (!deps.isSharing()) {
-      deps.notify('Nenhuma transmissão sua para parar.', 'info');
-      return;
-    }
     deps.stopSharing();
     deps.notify('O compartilhamento parou. Sua sala continua aberta.');
   }
 
   return {
-    run(action: HotkeyAction): Promise<void> {
-      if (action === 'share-primary') return sharePrimary();
-      stop();
-      return Promise.resolve();
+    async run(action: HotkeyAction): Promise<void> {
+      if (action !== 'toggle-share' || starting || !deps.api) return;
+      if (deps.isSharing()) stop();
+      else await start();
     },
   };
 }

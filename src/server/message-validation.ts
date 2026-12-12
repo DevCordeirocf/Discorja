@@ -13,6 +13,7 @@ import {
   token as validToken,
 } from '../shared/validation.js';
 import type { ClientMessage } from '../shared/protocol.js';
+import { BOARD_PAINT_BATCH, isBoardPixelList } from '../shared/board.js';
 
 export { ROOM_CODE_ALPHABET };
 
@@ -204,7 +205,21 @@ export function parseClientMessage(value: unknown): ClientMessage | undefined {
       break;
     case 'close-room':
     case 'leave-room':
+    case 'board-open':
+    case 'board-close':
+    case 'board-clear':
       if (exactKeys(value, ['type'])) return { type: value.type };
+      break;
+    case 'board-paint':
+      if (
+        exactKeys(value, ['type', 'pixels']) &&
+        isBoardPixelList(value.pixels, BOARD_PAINT_BATCH) &&
+        value.pixels.length > 0
+      )
+        return {
+          type: 'board-paint',
+          pixels: value.pixels.map(([x, y, color]) => [x, y, color]),
+        };
       break;
   }
 }

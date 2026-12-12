@@ -1,3 +1,4 @@
+import { Icon } from '../ui/components/icon';
 import type { ReactNode } from 'react';
 import type { MultiRoomState, RoomParticipant } from '../../shared/protocol';
 import {
@@ -287,6 +288,15 @@ export function Stage(view: StageViewProps) {
                 </small>
               </div>
               <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  className={`button subtle ${TOOLBAR_BUTTON}`}
+                  data-action="open-room-board"
+                  title="Quadro da sala: pinte junto com quem está aqui"
+                >
+                  <Icon name="palette" className="size-4" />
+                  Quadro
+                </button>
                 <SendAudioToggle
                   {...view.sendAudio}
                   className={TOOLBAR_BUTTON}

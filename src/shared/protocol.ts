@@ -124,7 +124,12 @@ export type ClientMessage =
   | { type: 'kick'; peerId: string }
   | { type: 'host-state'; sharing: boolean }
   | { type: 'close-room' }
-  | { type: 'leave-room' };
+  | { type: 'leave-room' }
+  /** "Quadro da sala": only sent after the server answered a `board-open`. */
+  | { type: 'board-open' }
+  | { type: 'board-close' }
+  | { type: 'board-paint'; pixels: import('./board.js').BoardPixel[] }
+  | { type: 'board-clear' };
 
 export type ServerMessage =
   | { type: 'hello'; protocol: 2 | 3 | 4 | 5 | 6 }
@@ -189,7 +194,14 @@ export type ServerMessage =
   | { type: 'room-closed'; reason: 'host-left' | 'host-closed' | 'expired' }
   | { type: 'kicked' }
   | { type: 'host-state'; sharing: boolean }
-  | { type: 'error'; code: string; message: string };
+  | { type: 'error'; code: string; message: string }
+  /** Whole board, base64 of one byte per cell; `people` have it open. */
+  | { type: 'board-state'; cells: string; people: number }
+  | {
+      type: 'board-pixels';
+      pixels: import('./board.js').BoardPixel[];
+      people: number;
+    };
 
 export interface CaptureSource {
   id: string;
@@ -236,8 +248,8 @@ export interface DiscorjaAPI {
   getConfig(): Promise<AppConfig>;
   saveConfig(config: { signalingUrl: string }): Promise<void>;
   getSources(): Promise<CaptureSource[]>;
-  /** The primary monitor, ready for `selectSource`; it has no thumbnail. */
-  getPrimaryScreenSource(): Promise<CaptureSource>;
+  /** The monitor under the mouse, ready for `selectSource`; no thumbnail. */
+  getPointerScreenSource(): Promise<CaptureSource>;
   getHotkeys(): Promise<import('./hotkeys.js').HotkeyState>;
   saveHotkeys(
     settings: import('./hotkeys.js').HotkeySettings,

@@ -119,6 +119,15 @@ export function Sidebar(props: SidebarProps) {
           </button>
         )}
       </nav>
+      <button
+        type="button"
+        className={`${RAIL_BUTTON} ${RAIL_IDLE} text-muted`}
+        data-action="open-aim-trainer"
+        aria-label="Treino de mira"
+        title="Treino de mira"
+      >
+        <Icon name="target" className="size-[22px]" />
+      </button>
       {/* Outside `data-menu`, so clicking it still closes the profile menu. */}
       <button
         type="button"

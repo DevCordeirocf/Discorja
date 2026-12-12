@@ -60,7 +60,7 @@ export function createHotkeySettings(deps: {
     );
     if (taken.length)
       deps.notify(
-        `Outro programa já usa o atalho de “${HOTKEY_LABELS[taken[0]].title}”. Escolha outra combinação.`,
+        `Outro programa já usa o atalho de “${HOTKEY_LABELS[taken[0]!].title}”. Escolha outra tecla ou combinação.`,
         'error',
       );
   }
@@ -134,17 +134,6 @@ export function createHotkeySettings(deps: {
       return;
     }
     const action = recording;
-    const other = HOTKEY_ACTIONS.find(
-      (item) =>
-        item !== action && settings.bindings[item] === result.accelerator,
-    );
-    if (other) {
-      deps.notify(
-        `Essa combinação já é usada em “${HOTKEY_LABELS[other].title}”.`,
-        'error',
-      );
-      return;
-    }
     stopRecording(false);
     void save({
       ...settings,
