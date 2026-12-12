@@ -9,6 +9,28 @@ export interface ChangelogEntry {
 /** Notes shown in "Novidades do Discorja", newest first. Add one per release. */
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '0.14.0',
+    date: '2026-12-11',
+    items: [
+      {
+        kind: 'novo',
+        text: 'Quadro da sala: pinte junto com quem está na sala, num quadro transparente por cima do app. Clique para pintar, botão direito para apagar, 1 a 0 escolhem cores e Esc fecha.',
+      },
+      {
+        kind: 'novo',
+        text: 'Treino de mira: clique nos alvos por 30 segundos sem sair da sala, com combo e recorde. Fica no alvo da barra lateral.',
+      },
+      {
+        kind: 'novo',
+        text: 'Atalho global: uma tecla liga ou desliga a transmissão da tela onde está o mouse. Escolha qualquer tecla em Configurações › Atalhos.',
+      },
+      {
+        kind: 'novo',
+        text: 'Avisos sonoros quando alguém entra, sai ou começa a transmitir, com volume próprio em Configurações › Sons.',
+      },
+    ],
+  },
+  {
     version: '0.13.1',
     date: '2026-11-15',
     items: [
