@@ -1,9 +1,22 @@
 export type QualityPresetId = '720p30' | '1080p30' | '1080p60' | '1080p120';
 export type FrameRate = 30 | 60 | 75 | 90 | 120;
 export type ContentMode = 'motion' | 'detail';
+export type VideoCodecName = 'H264' | 'VP8' | 'VP9' | 'AV1';
+/** Where the video is encoded. Absent means automatic. */
+export type VideoEncoderMode = 'gpu' | 'cpu';
 
 export interface StreamPreferences {
-  preferredCodec?: 'H264' | 'VP8' | 'VP9' | 'AV1';
+  preferredCodec?: VideoCodecName;
+  /**
+   * GPU sends H264, which Chromium hands to the graphics card's media encoder
+   * when there is one; CPU sends VP8, encoded in software. Changes apply live.
+   */
+  encoder?: VideoEncoderMode;
+  /**
+   * `high` raises Discorja above normal priority while transmitting, so a
+   * game does not starve capture and encoding. Absent means normal.
+   */
+  processPriority?: 'high';
   preset: QualityPresetId;
   fps?: FrameRate;
   content: ContentMode;
@@ -82,6 +95,10 @@ export function normalizePreferences(input: unknown): StreamPreferences {
     value.videoBitrateMbps > 0
       ? { videoBitrateMbps: Math.max(1, Math.min(100, value.videoBitrateMbps)) }
       : {}),
+    ...(value.encoder === 'gpu' || value.encoder === 'cpu'
+      ? { encoder: value.encoder }
+      : {}),
+    ...(value.processPriority === 'high' ? { processPriority: 'high' } : {}),
     ...(value.preferredCodec &&
     ['H264', 'VP8', 'VP9', 'AV1'].includes(value.preferredCodec)
       ? { preferredCodec: value.preferredCodec }
@@ -98,6 +115,19 @@ export function normalizePreferences(input: unknown): StreamPreferences {
         ? Math.max(4, Math.min(500, value.maxUploadMbps))
         : 100,
   };
+}
+
+/**
+ * Codec sent for the chosen encoder. Automatic keeps a chosen format and
+ * otherwise prefers H264, the format with a hardware encoder on most Windows
+ * graphics cards. VP8 is encoded by the processor in Chromium.
+ */
+export function preferredVideoCodec(
+  preferences: Pick<StreamPreferences, 'encoder' | 'preferredCodec'>,
+): VideoCodecName {
+  if (preferences.encoder === 'gpu') return 'H264';
+  if (preferences.encoder === 'cpu') return 'VP8';
+  return preferences.preferredCodec ?? 'H264';
 }
 
 export function captureConstraints(

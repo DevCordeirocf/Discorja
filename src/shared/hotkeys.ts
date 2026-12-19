@@ -13,16 +13,53 @@ export const HOTKEY_LABELS: Record<
 > = {
   'toggle-share': {
     title: 'Ligar ou desligar a transmissão',
-    note: 'Transmite a tela onde está o mouse, com o som do computador quando disponível. Pressione de novo para parar.',
+    note: 'Inicia a transmissão com a tela e o áudio escolhidos abaixo. Pressione de novo para parar.',
   },
 };
+
+/**
+ * Which screen the share shortcut transmits: the one under the mouse, the
+ * primary one, or a specific monitor by its Windows display id.
+ */
+export type HotkeyShareScreen = 'pointer' | 'primary' | `display:${string}`;
+
+/** System sound for the share shortcut; `exclude-discord` filters Discord out. */
+export type HotkeyShareAudio = 'system' | 'exclude-discord' | 'none';
+
+export const HOTKEY_SHARE_AUDIO: readonly HotkeyShareAudio[] = [
+  'system',
+  'exclude-discord',
+  'none',
+];
+
+export interface HotkeyShareOptions {
+  screen: HotkeyShareScreen;
+  /** How a specific monitor was shown when chosen, for the "missing" error. */
+  screenLabel?: string;
+  audio: HotkeyShareAudio;
+}
 
 export interface HotkeySettings {
   /** Global shortcuts stay off until the person turns them on. */
   enabled: boolean;
   /** Electron accelerator per action; an empty string means no shortcut. */
   bindings: Record<HotkeyAction, string>;
+  /** What the share shortcut transmits. */
+  share: HotkeyShareOptions;
 }
+
+/** A connected monitor the share shortcut can be set to. */
+export interface HotkeyScreen {
+  /** `display:<id>`, as stored in `HotkeyShareOptions.screen`. */
+  id: `display:${string}`;
+  label: string;
+  primary: boolean;
+}
+
+/** Result of resolving the shortcut's screen in the main process. */
+export type HotkeySourceResult =
+  | { ok: true; source: import('./protocol.js').CaptureSource }
+  | { ok: false; reason: 'screen-missing'; label: string };
 
 /** `active`: registered. `unavailable`: another program already uses it. */
 export type HotkeyBindingStatus = 'off' | 'active' | 'unavailable';
@@ -32,10 +69,48 @@ export interface HotkeyState {
   status: Record<HotkeyAction, HotkeyBindingStatus>;
 }
 
+export const DEFAULT_SHARE_OPTIONS: HotkeyShareOptions = {
+  screen: 'pointer',
+  audio: 'system',
+};
+
 export const DEFAULT_HOTKEYS: HotkeySettings = {
   enabled: false,
   bindings: { 'toggle-share': 'Ctrl+Alt+S' },
+  share: DEFAULT_SHARE_OPTIONS,
 };
+
+const DISPLAY_SCREEN = /^display:[0-9]{1,20}$/;
+
+/** Label for a monitor that is not connected (or was saved without one). */
+export const MISSING_SCREEN_LABEL = 'Tela escolhida';
+
+/** The share options, or the defaults when `value` is absent; throws if invalid. */
+export function validateShareOptions(value: unknown): HotkeyShareOptions {
+  if (value === undefined) return { ...DEFAULT_SHARE_OPTIONS };
+  if (!value || typeof value !== 'object')
+    throw new HotkeyError('Opções do atalho inválidas.');
+  const { screen, screenLabel, audio } = value as Record<string, unknown>;
+  const validScreen =
+    screen === 'pointer' ||
+    screen === 'primary' ||
+    (typeof screen === 'string' && DISPLAY_SCREEN.test(screen));
+  if (
+    !validScreen ||
+    !HOTKEY_SHARE_AUDIO.includes(audio as HotkeyShareAudio) ||
+    (screenLabel !== undefined &&
+      (typeof screenLabel !== 'string' || screenLabel.length > 80))
+  )
+    throw new HotkeyError('Opções do atalho inválidas.');
+  const options: HotkeyShareOptions = {
+    screen: screen as HotkeyShareScreen,
+    audio: audio as HotkeyShareAudio,
+  };
+  if (options.screen.startsWith('display:'))
+    options.screenLabel =
+      (screenLabel as string | undefined)?.trim() || MISSING_SCREEN_LABEL;
+  return options;
+}
 
 const MODIFIERS = ['Ctrl', 'Alt', 'Shift'] as const;
 type Modifier = (typeof MODIFIERS)[number];
@@ -208,7 +283,7 @@ export function hotkeyWarning(accelerator: string): string | undefined {
 export function validateHotkeySettings(value: unknown): HotkeySettings {
   if (!value || typeof value !== 'object')
     throw new HotkeyError('Configuração de atalhos inválida.');
-  const { enabled, bindings } = value as Record<string, unknown>;
+  const { enabled, bindings, share } = value as Record<string, unknown>;
   if (typeof enabled !== 'boolean' || !bindings || typeof bindings !== 'object')
     throw new HotkeyError('Configuração de atalhos inválida.');
   const input = bindings as Record<string, unknown>;
@@ -223,7 +298,7 @@ export function validateHotkeySettings(value: unknown): HotkeySettings {
     if (accelerator) used.add(accelerator);
     result[action] = accelerator;
   }
-  return { enabled, bindings: result };
+  return { enabled, bindings: result, share: validateShareOptions(share) };
 }
 
 /**
@@ -247,6 +322,7 @@ export function parseStoredHotkeys(value: unknown): HotkeySettings {
     return {
       enabled: DEFAULT_HOTKEYS.enabled,
       bindings: { ...DEFAULT_HOTKEYS.bindings },
+      share: { ...DEFAULT_SHARE_OPTIONS },
     };
   }
 }

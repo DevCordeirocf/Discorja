@@ -248,8 +248,18 @@ export interface DiscorjaAPI {
   getConfig(): Promise<AppConfig>;
   saveConfig(config: { signalingUrl: string }): Promise<void>;
   getSources(): Promise<CaptureSource[]>;
-  /** The monitor under the mouse, ready for `selectSource`; no thumbnail. */
-  getPointerScreenSource(): Promise<CaptureSource>;
+  /**
+   * The screen chosen for the share shortcut, ready for `selectSource`; no
+   * thumbnail. Reports a chosen monitor that is no longer connected.
+   */
+  getHotkeyScreenSource(): Promise<import('./hotkeys.js').HotkeySourceResult>;
+  /**
+   * Raises Discorja's processes above normal priority while transmitting, or
+   * restores them. Resolves with whether any process was changed.
+   */
+  setStreamPriority(value: 'high' | 'normal'): Promise<boolean>;
+  /** Connected monitors, for the shortcut's screen choice. */
+  getHotkeyScreens(): Promise<import('./hotkeys.js').HotkeyScreen[]>;
   getHotkeys(): Promise<import('./hotkeys.js').HotkeyState>;
   saveHotkeys(
     settings: import('./hotkeys.js').HotkeySettings,

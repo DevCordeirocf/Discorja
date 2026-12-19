@@ -37,6 +37,10 @@ export function readQualityControls(
         ? undefined
         : (requestedBitrate ?? current.videoBitrateMbps),
     preferredCodec: choice(document, `${prefix}preferred-codec`),
+    // Panels without these controls keep the saved choice.
+    encoder: choice(document, `${prefix}encoder`) ?? current.encoder,
+    processPriority:
+      choice(document, `${prefix}priority`) ?? current.processPriority,
     preset,
     fps: fps ? Number(fps) : current.fps,
     content: choice(document, `${prefix}content-mode`),

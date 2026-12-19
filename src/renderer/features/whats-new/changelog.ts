@@ -9,6 +9,36 @@ export interface ChangelogEntry {
 /** Notes shown in "Novidades do Discorja", newest first. Add one per release. */
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '0.15.0',
+    date: '2026-12-19',
+    items: [
+      {
+        kind: 'novo',
+        text: 'Processar o vídeo na GPU (placa de vídeo) ou na CPU (processador): escolha a que o jogo menos usa em Configurações › Qualidade. Dá para trocar durante a transmissão.',
+      },
+      {
+        kind: 'novo',
+        text: 'O atalho de transmissão agora deixa escolher a tela (a do mouse, a principal ou uma específica) e o som (com som, sem o Discord ou sem som) em Configurações › Atalhos.',
+      },
+      {
+        kind: 'novo',
+        text: 'Prioridade alta opcional durante a transmissão, para o Discorja disputar menos com o jogo.',
+      },
+      {
+        kind: 'melhoria',
+        text: 'Se a conexão com o servidor cair, o app tenta voltar sozinho para a mesma sala.',
+      },
+      {
+        kind: 'melhoria',
+        text: 'Quando o processador ou a placa de vídeo está no limite, a transmissão reduz resolução e quadros por segundo, sem cortar a taxa de envio.',
+      },
+      {
+        kind: 'correção',
+        text: 'O atalho volta a iniciar a transmissão, e, se o som do computador falhar, ela segue só com vídeo em vez de dar erro.',
+      },
+    ],
+  },
+  {
     version: '0.14.0',
     date: '2026-12-11',
     items: [

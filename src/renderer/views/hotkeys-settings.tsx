@@ -5,6 +5,7 @@ import {
   hotkeyWarning,
   HOTKEY_LABELS,
   type HotkeyAction,
+  type HotkeyShareAudio,
 } from '../../shared/hotkeys';
 import type { HotkeySettingsView } from '../features/hotkeys';
 import {
@@ -12,11 +13,98 @@ import {
   GroupTitle,
   ROW_NOTE,
   ROW_TITLE,
+  Segmented,
+  SELECT,
   SettingsGroup,
   SettingsRow,
   SettingsSection,
   Switch,
+  SyncedSelect,
 } from './settings-parts';
+
+const AUDIO_NOTES: Record<HotkeyShareAudio, string> = {
+  system: 'Envia o som do computador junto com a tela.',
+  'exclude-discord':
+    'Envia o som do computador sem as vozes do Discord. Mantenha o Discord aberto.',
+  none: 'Transmite só a imagem.',
+};
+
+function ShareOptionRows(props: { view: HotkeySettingsView }) {
+  const { view } = props;
+  const { share } = view.settings;
+  const disabled = !view.available || view.saving;
+  const savedMissing =
+    share.screen.startsWith('display:') &&
+    !view.screens.some((item) => item.id === share.screen);
+  const audio = view.systemAudioSupported ? share.audio : 'none';
+  return (
+    <>
+      <SettingsRow
+        copy={
+          <>
+            <label className={ROW_TITLE} htmlFor="hotkey-share-screen">
+              Tela transmitida
+            </label>
+            <small className={ROW_NOTE} id="hotkey-share-screen-note">
+              {savedMissing
+                ? 'A tela escolhida não está conectada. O atalho mostra um erro até você escolher outra.'
+                : 'O atalho sempre transmite esta tela, mesmo com o jogo em tela cheia.'}
+            </small>
+          </>
+        }
+        control={
+          <SyncedSelect
+            id="hotkey-share-screen"
+            className={SELECT}
+            value={share.screen}
+            aria-describedby="hotkey-share-screen-note"
+            disabled={disabled}
+          >
+            <option value="pointer">Onde está o mouse</option>
+            <option value="primary">Tela principal</option>
+            {view.screens.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+            {savedMissing && (
+              <option value={share.screen}>
+                {`${share.screenLabel ?? 'Tela escolhida'} (não conectada)`}
+              </option>
+            )}
+          </SyncedSelect>
+        }
+      />
+      <SettingsRow
+        copy={
+          <>
+            <span className={ROW_TITLE} id="hotkey-share-audio-label">
+              Áudio
+            </span>
+            <small className={ROW_NOTE}>
+              {view.systemAudioSupported
+                ? AUDIO_NOTES[audio]
+                : 'O som do computador só pode ser transmitido no Windows.'}
+            </small>
+          </>
+        }
+        control={
+          <Segmented
+            id="hotkey-share-audio"
+            labelId="hotkey-share-audio-label"
+            value={audio}
+            options={[
+              { value: 'system', label: 'Com som' },
+              { value: 'exclude-discord', label: 'Sem o Discord' },
+              { value: 'none', label: 'Sem som' },
+            ]}
+            disabled={disabled || !view.systemAudioSupported}
+          />
+        }
+      />
+    </>
+  );
+}
 
 const KBD =
   'rounded-[6px] border border-control-line bg-panel px-[7px] py-0.5 [font-family:inherit] text-[12px] text-text';
@@ -138,6 +226,7 @@ export function HotkeySettingsPanel(props: { view: HotkeySettingsView }) {
         {HOTKEY_ACTIONS.map((action) => (
           <HotkeyRow key={action} view={view} action={action} />
         ))}
+        <ShareOptionRows view={view} />
       </SettingsGroup>
       {!view.available && (
         <p className={GROUP_WARNING}>

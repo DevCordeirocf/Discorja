@@ -26,7 +26,15 @@ import {
   rendererFile,
   trustedAppUrl,
 } from './security';
-import { CaptureAuthorization, displayMediaPermission } from './capture';
+import {
+  CaptureAuthorization,
+  displayMediaPermission,
+  HotkeyCaptureGesture,
+  applyProcessPriority,
+  hotkeyScreens,
+  resolveHotkeyScreen,
+} from './capture';
+import { constants as osConstants, setPriority } from 'node:os';
 import { DesktopLogs } from './logs';
 import { BugReportDrafts, postBugReport, reportEndpoint } from './bug-report';
 import { errorFields, rendererLogEvent } from '../shared/logs';
@@ -39,9 +47,11 @@ import {
 import { roomCode } from '../shared/validation';
 import { GROUP_INVITE } from '../shared/groups';
 import {
+  MISSING_SCREEN_LABEL,
   parseStoredHotkeys,
   validateHotkeySettings,
   type HotkeyAction,
+  type HotkeySourceResult,
 } from '../shared/hotkeys';
 import { GlobalHotkeys } from './hotkeys';
 
@@ -70,6 +80,7 @@ let sendingReport = false;
 const reportDrafts = new BugReportDrafts();
 let quitFlushed = false;
 const captureAuthorization = new CaptureAuthorization();
+const hotkeyCapture = new HotkeyCaptureGesture();
 let knownSources = new Set<string>();
 let sourcesExpire = 0;
 let sourceQueue: Promise<void> = Promise.resolve();
@@ -371,6 +382,7 @@ async function writeSettings(): Promise<void> {
 }
 
 function sendHotkey(action: HotkeyAction): void {
+  if (action === 'toggle-share') hotkeyCapture.pressed();
   if (window && !window.isDestroyed())
     window.webContents.send('hotkeys:trigger', action);
 }
@@ -448,7 +460,25 @@ function registerIpc() {
     if (typeof value !== 'boolean') throw new Error('Pedido inválido.');
     hotkeys!.pause(value);
   });
-  handle('capture:pointer-source', async () => {
+  handle('performance:priority', (value: unknown) =>
+    applyProcessPriority(
+      {
+        pids: () => app.getAppMetrics().map((metric) => metric.pid),
+        set: (pid, high) =>
+          setPriority(
+            pid,
+            high
+              ? osConstants.priority.PRIORITY_ABOVE_NORMAL
+              : osConstants.priority.PRIORITY_NORMAL,
+          ),
+      },
+      value,
+    ),
+  );
+  handle('hotkeys:screens', () =>
+    hotkeyScreens(screen.getAllDisplays(), screen.getPrimaryDisplay().id),
+  );
+  handle('capture:hotkey-source', async (): Promise<HotkeySourceResult> => {
     if (sourceRequests >= 2)
       throw new Error('Aguarde a lista de telas terminar de atualizar.');
     sourceRequests++;
@@ -457,24 +487,34 @@ function registerIpc() {
         types: ['screen'],
         thumbnailSize: { width: 0, height: 0 },
       });
-      // The monitor under the mouse: where the person is looking right now.
-      const pointerId = String(
-        screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
-      );
-      const primaryId = String(screen.getPrimaryDisplay().id);
-      const source =
-        screens.find((item) => item.display_id === pointerId) ??
-        screens.find((item) => item.display_id === primaryId) ??
-        screens[0];
+      const share = hotkeys!.state().settings.share;
+      const source = resolveHotkeyScreen(screens, share.screen, {
+        // The monitor under the mouse: where the person is looking right now.
+        pointer: String(
+          screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
+        ),
+        primary: String(screen.getPrimaryDisplay().id),
+      });
+      if (source === 'missing')
+        return {
+          ok: false as const,
+          reason: 'screen-missing' as const,
+          label: share.screenLabel ?? MISSING_SCREEN_LABEL,
+        };
       if (!source) throw new Error('Nenhuma tela disponível para transmitir.');
+      // Only a recent press of the share shortcut binds this screen.
+      hotkeyCapture.bind(source.id);
       // The one-use capture grant still requires a known, fresh source.
       knownSources = new Set([source.id]);
       sourcesExpire = Date.now() + 60000;
       return {
-        id: source.id,
-        name: source.name,
-        kind: 'screen' as const,
-        thumbnail: '',
+        ok: true as const,
+        source: {
+          id: source.id,
+          name: source.name,
+          kind: 'screen' as const,
+          thumbnail: '',
+        },
       };
     });
     sourceQueue = request.then(
@@ -525,7 +565,13 @@ function registerIpc() {
       !knownSources.has(id)
     )
       throw new Error('Atualize a lista e escolha uma janela ou monitor.');
-    captureAuthorization.select(id, audio, process.platform);
+    captureAuthorization.select(
+      id,
+      audio,
+      process.platform,
+      Date.now(),
+      hotkeyCapture.claim(id),
+    );
   });
   handle('capture:filtered-audio:start', startFilteredAudioCapture);
   handle('capture:filtered-audio:stop', stopFilteredAudioCapture);
@@ -735,7 +781,8 @@ async function main() {
       !window ||
       request.frame !== window.webContents.mainFrame ||
       !trustedUrl(request.securityOrigin) ||
-      !request.userGesture ||
+      // The share shortcut is the person's own key press, seen by this process.
+      !(request.userGesture || pick?.hotkey) ||
       !request.videoRequested ||
       !pick ||
       Date.now() > pick.expires

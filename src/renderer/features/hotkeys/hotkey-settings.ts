@@ -3,10 +3,14 @@ import {
   DEFAULT_HOTKEYS,
   HOTKEY_ACTIONS,
   HOTKEY_LABELS,
+  HOTKEY_SHARE_AUDIO,
   validateHotkeySettings,
   type HotkeyAction,
   type HotkeyBindingStatus,
+  type HotkeyScreen,
   type HotkeySettings,
+  type HotkeyShareAudio,
+  type HotkeyShareOptions,
 } from '../../../shared/hotkeys';
 import type { DiscorjaAPI } from '../../../shared/protocol';
 
@@ -18,6 +22,9 @@ export interface HotkeySettingsView {
   status: Record<HotkeyAction, HotkeyBindingStatus>;
   recording: HotkeyAction | null;
   saving: boolean;
+  /** Connected monitors; empty until listed. */
+  screens: HotkeyScreen[];
+  systemAudioSupported: boolean;
 }
 
 /** Recording gives up on its own, like the pause in the main process. */
@@ -38,6 +45,7 @@ export function createHotkeySettings(deps: {
   notify: Notify;
   render(): void;
   focus(selector: string): void;
+  systemAudioSupported?: () => boolean;
   target?: Window;
 }) {
   const target = deps.target ?? window;
@@ -45,7 +53,9 @@ export function createHotkeySettings(deps: {
   let settings: HotkeySettings = {
     enabled: DEFAULT_HOTKEYS.enabled,
     bindings: { ...DEFAULT_HOTKEYS.bindings },
+    share: { ...DEFAULT_HOTKEYS.share },
   };
+  let screens: HotkeyScreen[] = [];
   let status = offStatus();
   let recording: HotkeyAction | null = null;
   let saving = false;
@@ -76,7 +86,32 @@ export function createHotkeySettings(deps: {
       warnUnavailable();
     } catch {
       available = false;
+      return;
     }
+    await refreshScreens();
+  }
+
+  async function refreshScreens(): Promise<void> {
+    if (!deps.api || !available) return;
+    try {
+      const next = await deps.api.getHotkeyScreens();
+      const changed =
+        next.length !== screens.length ||
+        next.some(
+          (item, index) =>
+            item.id !== screens[index]?.id ||
+            item.label !== screens[index]?.label,
+        );
+      screens = next;
+      if (changed) deps.render();
+    } catch {
+      /* The list only adds monitors to the choice; pointer/primary still work. */
+    }
+  }
+
+  function saveShare(share: HotkeyShareOptions): void {
+    stopRecording(false);
+    void save({ ...settings, share });
   }
 
   async function save(next: HotkeySettings): Promise<boolean> {
@@ -189,7 +224,28 @@ export function createHotkeySettings(deps: {
       status,
       recording,
       saving,
+      screens,
+      systemAudioSupported: deps.systemAudioSupported?.() ?? true,
     }),
+    refreshScreens,
+    setScreen: (value: string) => {
+      if (value === 'pointer' || value === 'primary') {
+        saveShare({ screen: value, audio: settings.share.audio });
+        return;
+      }
+      const chosen = screens.find((item) => item.id === value);
+      // The saved monitor, still listed while disconnected, keeps its label.
+      if (chosen)
+        saveShare({
+          screen: chosen.id,
+          screenLabel: chosen.label,
+          audio: settings.share.audio,
+        });
+    },
+    setAudio: (value: string) => {
+      if (HOTKEY_SHARE_AUDIO.includes(value as HotkeyShareAudio))
+        saveShare({ ...settings.share, audio: value as HotkeyShareAudio });
+    },
     startRecording,
     cancelRecording: () => stopRecording(false),
     setEnabled: (enabled: boolean) => {
@@ -205,7 +261,11 @@ export function createHotkeySettings(deps: {
     },
     restoreDefaults: () => {
       stopRecording(false);
-      void save({ ...settings, bindings: { ...DEFAULT_HOTKEYS.bindings } });
+      void save({
+        ...settings,
+        bindings: { ...DEFAULT_HOTKEYS.bindings },
+        share: { ...DEFAULT_HOTKEYS.share },
+      });
     },
   };
 }

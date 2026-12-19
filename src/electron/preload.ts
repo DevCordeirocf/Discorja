@@ -20,7 +20,10 @@ const api: DiscorjaAPI = {
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (config) => ipcRenderer.invoke('config:save', config),
   getSources: () => ipcRenderer.invoke('capture:sources'),
-  getPointerScreenSource: () => ipcRenderer.invoke('capture:pointer-source'),
+  getHotkeyScreenSource: () => ipcRenderer.invoke('capture:hotkey-source'),
+  getHotkeyScreens: () => ipcRenderer.invoke('hotkeys:screens'),
+  setStreamPriority: (value) =>
+    ipcRenderer.invoke('performance:priority', value),
   getHotkeys: () => ipcRenderer.invoke('hotkeys:get'),
   saveHotkeys: (settings) => ipcRenderer.invoke('hotkeys:save', settings),
   pauseHotkeys: (paused) => ipcRenderer.invoke('hotkeys:pause', paused),

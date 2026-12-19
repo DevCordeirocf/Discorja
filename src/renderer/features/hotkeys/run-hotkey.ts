@@ -1,4 +1,4 @@
-import type { HotkeyAction } from '../../../shared/hotkeys';
+import type { HotkeyAction, HotkeyShareOptions } from '../../../shared/hotkeys';
 import type { CaptureSource, DiscorjaAPI } from '../../../shared/protocol';
 
 type Notify = (message: string, kind?: 'error' | 'info' | 'success') => void;
@@ -11,12 +11,24 @@ export interface HotkeyRunnerDeps {
   readiness(): ShareReadiness;
   isSharing(): boolean;
   systemAudioSupported(): boolean;
+  /** Whether the transmission that started carries the system sound. */
+  sharingAudio(): boolean;
+  /** What the shortcut transmits, from Configurações › Atalhos. */
+  shareOptions(): HotkeyShareOptions;
   /** Selects the source and audio options, closing the source picker. */
-  prepareSource(source: CaptureSource, includeSystemAudio: boolean): void;
+  prepareSource(
+    source: CaptureSource,
+    audio: { system: boolean; excludeDiscord: boolean },
+  ): void;
   startSharing(): Promise<void>;
   stopSharing(): void;
   notify: Notify;
 }
+
+const WHERE: Record<'pointer' | 'primary', string> = {
+  pointer: 'a tela onde está o mouse',
+  primary: 'a tela principal',
+};
 
 const READINESS_TEXT: Record<Exclude<ShareReadiness, 'ready'>, string> = {
   'no-room': 'Entre em uma sala para transmitir pelo atalho.',
@@ -27,8 +39,9 @@ const READINESS_TEXT: Record<Exclude<ShareReadiness, 'ready'>, string> = {
 /**
  * Runs the action of a global shortcut through the same capture flow as the
  * buttons, so role, busy state and publisher limits are still checked there.
- * The single shortcut starts a transmission of the screen under the mouse,
- * or stops the one already running.
+ * The single shortcut starts a transmission of the screen and sound chosen in
+ * its settings, or stops the one already running. A chosen monitor that is no
+ * longer connected is an error, never a silent switch to another screen.
  */
 export function createHotkeyRunner(deps: HotkeyRunnerDeps) {
   let starting = false;
@@ -41,9 +54,18 @@ export function createHotkeyRunner(deps: HotkeyRunnerDeps) {
     }
     starting = true;
     try {
+      const options = deps.shareOptions();
       let source: CaptureSource;
       try {
-        source = await deps.api!.getPointerScreenSource();
+        const result = await deps.api!.getHotkeyScreenSource();
+        if (!result.ok) {
+          deps.notify(
+            `A tela escolhida para o atalho (${result.label}) não está mais disponível. Escolha outra em Configurações › Atalhos.`,
+            'error',
+          );
+          return;
+        }
+        source = result.source;
       } catch {
         deps.notify(
           'Não foi possível encontrar a tela para transmitir.',
@@ -53,16 +75,22 @@ export function createHotkeyRunner(deps: HotkeyRunnerDeps) {
       }
       // The room or role may have changed while Windows listed the screens.
       if (deps.isSharing() || deps.readiness() !== 'ready') return;
-      const audio = deps.systemAudioSupported();
-      deps.prepareSource(source, audio);
+      const system = options.audio !== 'none' && deps.systemAudioSupported();
+      deps.prepareSource(source, {
+        system,
+        excludeDiscord: system && options.audio === 'exclude-discord',
+      });
       await deps.startSharing();
-      if (deps.isSharing())
-        deps.notify(
-          audio
-            ? 'Transmitindo a tela onde está o mouse, com áudio.'
-            : 'Transmitindo a tela onde está o mouse.',
-          'success',
-        );
+      if (!deps.isSharing()) return;
+      const where = options.screen.startsWith('display:')
+        ? `a ${options.screenLabel ?? 'tela escolhida'}`
+        : WHERE[options.screen as 'pointer' | 'primary'];
+      const sound = !deps.sharingAudio()
+        ? ''
+        : options.audio === 'exclude-discord'
+          ? ', com áudio sem o Discord'
+          : ', com áudio';
+      deps.notify(`Transmitindo ${where}${sound}.`, 'success');
     } finally {
       starting = false;
     }

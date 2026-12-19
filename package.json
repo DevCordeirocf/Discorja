@@ -1,6 +1,6 @@
 {
   "name": "discorja",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "Compartilhe uma janela ou tela com seus amigos.",
   "author": "Discorja",
@@ -64,6 +64,7 @@
     "@electron/get@3.1.0": {
       "global-agent": "4.1.3"
     },
-    "minimatch@>=7.0.0 <11.0.1": "11.0.8"
+    "minimatch@>=7.0.0 <11.0.1": "11.0.8",
+    "semver@>=7.0.0 <7.8.6": "7.8.6"
   }
 }

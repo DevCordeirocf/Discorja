@@ -14,11 +14,22 @@ export interface EncodingTarget {
   label: string;
 }
 
-/** A per-viewer controller. Quiet/static desktop frames are deliberately not congestion signals. */
+/** Below this height text and game HUDs stop being readable. */
+const MIN_ADAPTED_HEIGHT = 360;
+
+/**
+ * A per-viewer controller. Quiet/static desktop frames are deliberately not
+ * congestion signals. Network trouble (bandwidth, loss) and an overloaded
+ * encoder are counted apart: only the network steps cut the bitrate, since a
+ * lower bitrate barely relieves the processor, while both lower resolution
+ * and frame rate.
+ */
 export class AdaptiveQuality {
   private preferences: StreamPreferences;
-  private level = 0;
+  private networkLevel = 0;
+  private cpuLevel = 0;
   private bad = 0;
+  private networkBad = 0;
   private good = 0;
   private changedAt = -Infinity;
   private startedAt: number | undefined;
@@ -36,7 +47,7 @@ export class AdaptiveQuality {
       next.adaptive !== this.preferences.adaptive ||
       next.videoBitrateMbps !== this.preferences.videoBitrateMbps
     ) {
-      this.level = 0;
+      this.networkLevel = this.cpuLevel = 0;
       this.bad = this.good = 0;
       this.changedAt = -Infinity;
       this.startedAt = undefined;
@@ -50,11 +61,11 @@ export class AdaptiveQuality {
     // Let the native bandwidth estimator settle before adding our own reductions.
     if (now - this.startedAt < 10_000) return false;
     const loss = metrics.packetLossPercent;
-    const bad =
-      metrics.limitation === 'cpu' ||
+    const network =
       metrics.limitation === 'bandwidth' ||
       (loss !== undefined &&
         (loss >= 8 || (loss >= 3 && (metrics.rttMs ?? 0) >= 350)));
+    const bad = network || metrics.limitation === 'cpu';
     const hasMedia =
       metrics.fps !== undefined || metrics.bitrateMbps !== undefined;
     const good =
@@ -64,14 +75,19 @@ export class AdaptiveQuality {
       metrics.limitation !== 'bandwidth' &&
       (loss === undefined || loss < 2);
     this.bad = bad ? this.bad + 1 : 0;
+    this.networkBad = network ? this.networkBad + 1 : 0;
     this.good = !bad && good ? this.good + 1 : 0;
     if (now - this.changedAt < 10_000) return false;
-    if (this.bad >= 3 && this.level < 3) {
-      this.level += 1;
-    } else if (this.good >= 15 && this.level > 0) {
-      this.level -= 1;
+    const level = this.networkLevel + this.cpuLevel;
+    if (this.bad >= 3 && level < 3) {
+      if (this.networkBad >= 3) this.networkLevel += 1;
+      else this.cpuLevel += 1;
+    } else if (this.good >= 15 && level > 0) {
+      // The network recovers first: its bitrate cut is the costlier one.
+      if (this.networkLevel > 0) this.networkLevel -= 1;
+      else this.cpuLevel -= 1;
     } else return false;
-    this.bad = this.good = 0;
+    this.bad = this.good = this.networkBad = 0;
     this.changedAt = now;
     return true;
   }
@@ -82,17 +98,21 @@ export class AdaptiveQuality {
     const targetFps = this.preferences.fps ?? profile.fps;
     const highFramerate = targetFps >= 90;
     const prioritizeFramerate = motion || highFramerate;
-    const level = this.preferences.adaptive ? this.level : 0;
-    const spatial = (
-      prioritizeFramerate ? [1, 0.75, 0.5, 0.375] : [1, 1, 0.75, 0.5]
-    )[level];
+    const adaptive = this.preferences.adaptive;
+    const level = adaptive ? this.networkLevel + this.cpuLevel : 0;
+    const networkLevel = adaptive ? this.networkLevel : 0;
+    const floor = Math.min(1, MIN_ADAPTED_HEIGHT / profile.height);
+    const spatial = Math.max(
+      floor,
+      (prioritizeFramerate ? [1, 0.75, 0.5, 0.375] : [1, 1, 0.75, 0.5])[level]!,
+    );
     const temporal = (
       motion
         ? [1, 1, 0.75, 0.5]
         : highFramerate
           ? [1, 1, 0.9, 0.75]
           : [1, 2 / 3, 0.5, 1 / 3]
-    )[level];
+    )[level]!;
     const width = Math.floor((profile.width * spatial) / 2) * 2;
     const height = Math.floor((profile.height * spatial) / 2) * 2;
     const fps = Math.max(5, Math.round(targetFps * temporal));
@@ -103,7 +123,7 @@ export class AdaptiveQuality {
           fairBitrate,
           (this.preferences.videoBitrateMbps
             ? this.preferences.videoBitrateMbps * 1_000_000
-            : profile.bitrate) * [1, 0.65, 0.4, 0.25][level],
+            : profile.bitrate) * [1, 0.65, 0.4, 0.25][networkLevel]!,
         ),
       ),
     );

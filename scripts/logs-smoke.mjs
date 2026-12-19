@@ -19,12 +19,13 @@ const exportPath = join(profile, 'export.json');
 const packaged = process.argv.includes('--packaged');
 const serverLogs = [],
   checks = [];
-const service = createSignalingServer({
+let service = createSignalingServer({
   onLog: (entry) => serverLogs.push(entry),
 });
 const roomSockets = trackRoomSockets(service.wss);
 await new Promise((done) => service.server.listen(0, '127.0.0.1', done));
-const endpoint = `ws://127.0.0.1:${service.server.address().port}`;
+const port = service.server.address().port;
+const endpoint = `ws://127.0.0.1:${port}`;
 const env = {
   ...process.env,
   DISCORJA_SIGNALING_URL: endpoint,
@@ -33,7 +34,7 @@ const env = {
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.DISCORJA_DEV_URL;
 let application, failure, logDirectory;
-const deadline = setTimeout(() => application?.process().kill(), 90000);
+const deadline = setTimeout(() => application?.process().kill(), 150000);
 async function launch() {
   application = await electron.launch({
     ...(packaged
@@ -87,19 +88,51 @@ try {
   );
 
   await service.close();
-  await expect(roomControls(page)).toHaveCount(0, { timeout: 25000 });
-  await expect(page.locator('.notice')).toContainText(
-    'Não foi possível retomar',
+  await expect
+    .poll(
+      async () =>
+        (await records()).some(
+          (entry) => entry.event === 'signal.recovery-failed',
+        ),
+      { timeout: 25000 },
+    )
+    .toBe(true);
+  // The app then tries to enter the same room again on its own.
+  await expect
+    .poll(
+      async () =>
+        (await records()).some(
+          (entry) =>
+            entry.event === 'signal.rejoin' && entry.details?.role === 'host',
+        ),
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  checks.push(
+    'Unavailable signaling server leaves a persisted recovery deadline and starts returning to the room',
   );
+
+  // A restarted server has forgotten the room; the owner recreates it.
+  service = createSignalingServer({
+    onLog: (entry) => serverLogs.push(entry),
+  });
+  await new Promise((done) => service.server.listen(port, '127.0.0.1', done));
+  await expect(page.locator('.notice')).toContainText(
+    'Você voltou para a sala',
+    { timeout: 60000 },
+  );
+  await expect(roomControls(page)).not.toHaveCount(0);
   await expect
     .poll(async () =>
       (await records()).some(
-        (entry) => entry.event === 'signal.recovery-failed',
+        (entry) =>
+          entry.event === 'signal.rejoin' &&
+          entry.details?.reason === 'rejoined',
       ),
     )
     .toBe(true);
   checks.push(
-    'Unavailable signaling server leaves a persisted recovery deadline and visible explanation',
+    'After a server restart the owner returns to the same room on its own and it is logged without the code',
   );
 
   await page.evaluate(async () => {
@@ -143,6 +176,7 @@ try {
     'signal.retry',
     'signal.resumed',
     'signal.recovery-failed',
+    'signal.rejoin',
     'renderer.error',
     'power.suspend',
     'power.resume',
