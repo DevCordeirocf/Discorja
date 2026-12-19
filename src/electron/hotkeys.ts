@@ -37,6 +37,7 @@ export class GlobalHotkeys {
       settings: {
         enabled: this.settings.enabled,
         bindings: { ...this.settings.bindings },
+        share: { ...this.settings.share },
       },
       status: { ...this.status },
     };

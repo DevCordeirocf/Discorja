@@ -9,6 +9,10 @@ import {
   type FilteredAudioPipeline,
 } from '../../media/audio-capture';
 import { acquireDisplayStream } from './acquire-display';
+import {
+  acquireWithAudioFallback,
+  AUDIO_DROPPED_MESSAGE,
+} from './audio-fallback';
 import { attachFilteredAudio } from './filtered-audio';
 
 export type PreparedCapture =
@@ -71,16 +75,19 @@ export async function prepareShareCapture(options: {
   }
   let stream: MediaStream | null;
   try {
-    stream = await acquireDisplayStream({
-      api,
-      sourceId: source.id,
-      video: captureConstraints(preferences.preset, preferences.fps),
-      audio:
-        captureSystemAudio && !useFilteredAudio
-          ? SYSTEM_AUDIO_CONSTRAINTS
-          : false,
-      contentHint: preferences.content,
+    stream = await acquireWithAudioFallback({
+      withAudio: captureSystemAudio && !useFilteredAudio,
+      acquire: (withAudio) =>
+        acquireDisplayStream({
+          api,
+          sourceId: source.id,
+          video: captureConstraints(preferences.preset, preferences.fps),
+          audio: withAudio ? SYSTEM_AUDIO_CONSTRAINTS : false,
+          contentHint: preferences.content,
+          isCurrent,
+        }),
       isCurrent,
+      onAudioDropped: () => notify(AUDIO_DROPPED_MESSAGE, 'error'),
     });
   } catch (error) {
     await audioPipeline?.dispose();

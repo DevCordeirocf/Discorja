@@ -19,6 +19,7 @@ const EVENTS = [
   'signal.retry',
   'signal.resumed',
   'signal.recovery-failed',
+  'signal.rejoin',
   'room.created',
   'room.joined',
   'room.closed',
@@ -27,6 +28,7 @@ const EVENTS = [
   'capture.started',
   'capture.stopped',
   'capture.failed',
+  'stream.quality',
   'rtc.failed',
   'updater.error',
   'server.started',
@@ -58,6 +60,8 @@ const REASONS = [
   'timeout',
   'protocol',
   'network',
+  'rejoined',
+  'rejoin-failed',
   'unknown',
   'clean-exit',
   'abnormal-exit',
@@ -125,6 +129,13 @@ export function sanitizeLogEvent(input: unknown): LogEvent | null {
       'exitCode',
       'line',
       'column',
+      'fps',
+      'bitrateKbps',
+      'height',
+      'rttMs',
+      'lossPermille',
+      'framesDropped',
+      'freezeCount',
     ]) {
       const value = fields[key];
       if (
@@ -230,6 +241,12 @@ export function sanitizeLogEvent(input: unknown): LogEvent | null {
       ].includes(String(fields.iceConnectionState))
     )
       details.iceConnectionState = fields.iceConnectionState;
+    if (
+      ['none', 'cpu', 'bandwidth', 'other'].includes(String(fields.limitation))
+    )
+      details.limitation = fields.limitation;
+    if (fields.processing === 'gpu' || fields.processing === 'cpu')
+      details.processing = fields.processing;
     if (fields.role === 'host' || fields.role === 'viewer')
       details.role = fields.role;
     if (typeof fields.clean === 'boolean') details.clean = fields.clean;
@@ -346,7 +363,7 @@ export function errorFields(error: unknown): Record<string, unknown> {
 export function rendererLogEvent(input: unknown): LogEvent | null {
   const safe = sanitizeLogEvent(input);
   return safe &&
-    /^(renderer\.(error|rejection|audio-startup)|signal\.|room\.(created|joined|closed|left|rejected)|capture\.(failed)|rtc\.)/.test(
+    /^(renderer\.(error|rejection|audio-startup)|signal\.|room\.(created|joined|closed|left|rejected)|capture\.(failed)|stream\.quality$|rtc\.)/.test(
       safe.event,
     )
     ? safe

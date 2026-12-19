@@ -281,7 +281,22 @@ describe('templates da interface', () => {
     expect(html).toContain('&lt;falha&gt;');
     expect(html).not.toContain('<falha>');
     expect(html).toContain('Acima de 60 QPS exige mais da CPU e da GPU');
-    expect(html).toContain('Automático prefere codificação por hardware');
+    expect(html).toContain('Automático envia H264');
+    // Processamento: rótulo acessível e as três opções, Automático marcado.
+    expect(html).toContain('aria-labelledby="settings-encoder-label"');
+    expect(html).toMatch(
+      /id="settings-encoder-auto" name="settings-encoder" checked=""/,
+    );
+    for (const value of ['gpu', 'cpu'])
+      expect(html).toContain(`id="settings-encoder-${value}"`);
+    // GPU e CPU dizem o que são.
+    expect(html).toContain('GPU = placa de vídeo · CPU = processador');
+    // Prioridade: Normal marcada por padrão.
+    expect(html).toContain('aria-labelledby="settings-priority-label"');
+    expect(html).toMatch(
+      /id="settings-priority-normal" name="settings-priority" checked=""/,
+    );
+    expect(html).toContain('id="settings-priority-high"');
   });
 
   it('renderiza diagnóstico de anfitrião vazio e escapa nomes de espectadores', () => {

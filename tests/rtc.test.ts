@@ -153,66 +153,114 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('formato automático', () => {
-  it('ordena H264 primeiro quando o sistema indica codificação eficiente', async () => {
-    const codecs = ['video/VP8', 'video/VP9', 'video/H264'].map((mimeType) => ({
-      mimeType,
-      clockRate: 90_000,
-    }));
-    vi.stubGlobal('RTCRtpSender', { getCapabilities: () => ({ codecs }) });
-    const encodingInfo = vi.fn(
-      async (config: { video: { contentType: string } }) => ({
-        supported: true,
-        powerEfficient: config.video.contentType === 'video/H264',
-      }),
-    );
-    vi.stubGlobal('navigator', { mediaCapabilities: { encodingInfo } });
-    const setCodecPreferences = vi.fn();
-    const getTransceivers = vi.fn(function (this: FakePC) {
-      return this.senders.map((sender) => ({ sender, setCodecPreferences }));
-    });
-    (FakePC.prototype as unknown as Record<string, unknown>).getTransceivers =
-      getTransceivers;
-    try {
-      const { peers } = manager();
-      await peers.offer('a', stream());
-      await peers.offer('b', stream());
-      expect(setCodecPreferences).toHaveBeenCalledTimes(2);
-      expect(
-        setCodecPreferences.mock.calls[0][0].map(
-          (codec: { mimeType: string }) => codec.mimeType,
-        ),
-      ).toEqual(['video/H264', 'video/VP8', 'video/VP9']);
-      // H264 is probed first and the result is shared by every viewer.
-      expect(encodingInfo).toHaveBeenCalledTimes(1);
-    } finally {
-      delete (FakePC.prototype as unknown as Record<string, unknown>)
-        .getTransceivers;
-    }
-  });
-
-  it('mantém a ordem do navegador sem codificador eficiente', async () => {
+describe('processamento da transmissão (GPU ou CPU)', () => {
+  const capabilities = ['video/VP8', 'video/VP9', 'video/H264'].map(
+    (mimeType) => ({ mimeType, clockRate: 90_000 }),
+  );
+  function withTransceivers(setCodecPreferences: ReturnType<typeof vi.fn>) {
     vi.stubGlobal('RTCRtpSender', {
-      getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264' }] }),
+      getCapabilities: () => ({ codecs: capabilities }),
     });
-    vi.stubGlobal('navigator', {
-      mediaCapabilities: {
-        encodingInfo: async () => ({ supported: true, powerEfficient: false }),
-      },
-    });
-    const setCodecPreferences = vi.fn();
     (FakePC.prototype as unknown as Record<string, unknown>).getTransceivers =
       function (this: FakePC) {
         return this.senders.map((sender) => ({ sender, setCodecPreferences }));
       };
-    try {
-      const { peers } = manager();
-      await peers.offer('a', stream());
-      expect(setCodecPreferences).not.toHaveBeenCalled();
-    } finally {
-      delete (FakePC.prototype as unknown as Record<string, unknown>)
-        .getTransceivers;
-    }
+  }
+  afterEach(() => {
+    delete (FakePC.prototype as unknown as Record<string, unknown>)
+      .getTransceivers;
+  });
+  const firstOffered = (setCodecPreferences: ReturnType<typeof vi.fn>) =>
+    setCodecPreferences.mock.calls.map(
+      ([codecs]) => (codecs as { mimeType: string }[])[0].mimeType,
+    );
+
+  it('Automático oferece H264 primeiro, para usar o codificador da placa de vídeo', async () => {
+    const setCodecPreferences = vi.fn();
+    withTransceivers(setCodecPreferences);
+    const { peers } = manager();
+    await peers.offer('a', stream());
+    await peers.offer('b', stream());
+    expect(firstOffered(setCodecPreferences)).toEqual([
+      'video/H264',
+      'video/H264',
+    ]);
+    expect(
+      setCodecPreferences.mock.calls[0][0].map(
+        (codec: { mimeType: string }) => codec.mimeType,
+      ),
+    ).toEqual(['video/H264', 'video/VP8', 'video/VP9']);
+  });
+
+  it('CPU oferece VP8 primeiro e GPU ignora o formato escolhido', async () => {
+    const setCodecPreferences = vi.fn();
+    withTransceivers(setCodecPreferences);
+    await manager({
+      ...DEFAULT_STREAM_PREFERENCES,
+      encoder: 'cpu',
+    }).peers.offer('a', stream());
+    await manager({
+      ...DEFAULT_STREAM_PREFERENCES,
+      encoder: 'gpu',
+      preferredCodec: 'VP9',
+    }).peers.offer('b', stream());
+    expect(firstOffered(setCodecPreferences)).toEqual([
+      'video/VP8',
+      'video/H264',
+    ]);
+  });
+
+  it('troca entre GPU e CPU durante a transmissão sem renegociar', async () => {
+    const { peers } = manager();
+    const pc = await connected(peers, 'viewer');
+    const sender = pc.senders[0];
+    const h264 = {
+      mimeType: 'video/H264',
+      payloadType: 102,
+      clockRate: 90_000,
+    };
+    const vp8 = { mimeType: 'video/VP8', payloadType: 96, clockRate: 90_000 };
+    sender.parameters = {
+      ...sender.parameters,
+      codecs: [h264, vp8],
+    } as RTCRtpSendParameters;
+    const offers = pc.createOffer.mock.calls.length;
+    const encodingCodec = () =>
+      (sender.parameters.encodings[0] as { codec?: { mimeType: string } }).codec
+        ?.mimeType;
+
+    await peers.configure({ ...DEFAULT_STREAM_PREFERENCES, encoder: 'cpu' });
+    expect(encodingCodec()).toBe('video/VP8');
+    expect(sender.parameters.encodings[0].maxBitrate).toBeGreaterThan(0);
+
+    await peers.configure({ ...DEFAULT_STREAM_PREFERENCES, encoder: 'gpu' });
+    expect(encodingCodec()).toBe('video/H264');
+    expect(pc.createOffer.mock.calls.length).toBe(offers);
+  });
+
+  it('mantém os limites quando o navegador recusa a troca de formato', async () => {
+    const { peers } = manager();
+    const pc = await connected(peers, 'viewer');
+    const sender = pc.senders[0];
+    sender.parameters = {
+      ...sender.parameters,
+      codecs: [{ mimeType: 'video/VP8', payloadType: 96, clockRate: 90_000 }],
+    } as RTCRtpSendParameters;
+    const original = sender.setParameters.getMockImplementation()!;
+    sender.setParameters.mockImplementation(async (parameters) => {
+      if ((parameters.encodings[0] as { codec?: unknown }).codec)
+        throw new DOMException('sem suporte', 'InvalidModificationError');
+      return original(parameters);
+    });
+    await peers.configure({
+      ...DEFAULT_STREAM_PREFERENCES,
+      encoder: 'cpu',
+      maxUploadMbps: 4,
+    });
+    expect(sender.parameters.encodings[0].maxBitrate).toBe(3_400_000);
+    expect(
+      (sender.parameters.encodings[0] as { codec?: unknown }).codec,
+    ).toBeUndefined();
   });
 });
 

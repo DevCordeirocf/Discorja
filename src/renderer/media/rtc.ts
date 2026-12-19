@@ -2,20 +2,20 @@ import type { SignalPayload } from '../../shared/protocol';
 import {
   DEFAULT_STREAM_PREFERENCES,
   normalizePreferences,
-  QUALITY_PRESETS,
+  preferredVideoCodec,
   type PeerConnectionStatus,
   type PeerMetrics,
   type StreamPreferences,
 } from '../../shared/quality';
 import { AdaptiveQuality, resolutionScale } from './adaptation';
 import { PeerTelemetry } from './telemetry';
-import {
-  mediaCapabilitiesProbe,
-  orderCodecs,
-  pickEfficientCodec,
-  type VideoCodecName,
-} from './codec-preference';
+import { negotiatedCodec, orderCodecs } from './codec-preference';
 import { AUDIO_MAX_BITRATE, AUDIO_UPLOAD_RESERVE } from '../../shared/audio';
+
+/** `codec` is in WebRTC and Chromium but not yet in TypeScript's DOM types. */
+type CodecEncoding = RTCRtpEncodingParameters & {
+  codec?: RTCRtpCodecParameters;
+};
 
 interface Peer {
   connection: RTCPeerConnection;
@@ -70,10 +70,6 @@ export class RoomPeers {
   private pollTimer?: ReturnType<typeof setTimeout>;
   private pollInFlight = false;
   private epoch = 0;
-  private automaticCodecProbe?: {
-    key: string;
-    result: Promise<VideoCodecName | undefined>;
-  };
 
   constructor(
     private readonly iceServers: RTCIceServer[],
@@ -105,36 +101,6 @@ export class RoomPeers {
       peer.retryParametersAt = 0;
     }
     await this.rebalance();
-  }
-
-  /**
-   * "Automático" prefers a codec the system reports as power efficient, so the
-   * host can encode on the GPU's media engine instead of competing with a game
-   * for CPU. One probe per profile is shared by every viewer.
-   */
-  private automaticCodec(
-    available: readonly string[],
-  ): Promise<VideoCodecName | undefined> {
-    const profile = QUALITY_PRESETS[this.preferences.preset];
-    const target = {
-      width: profile.width,
-      height: profile.height,
-      fps: this.preferences.fps ?? profile.fps,
-      bitrate: this.preferences.videoBitrateMbps
-        ? this.preferences.videoBitrateMbps * 1_000_000
-        : profile.bitrate,
-    };
-    const key = JSON.stringify([target, [...available].sort()]);
-    if (this.automaticCodecProbe?.key !== key) {
-      const probe = mediaCapabilitiesProbe(target);
-      this.automaticCodecProbe = {
-        key,
-        result: probe
-          ? pickEfficientCodec(available, probe)
-          : Promise.resolve(undefined),
-      };
-    }
-    return this.automaticCodecProbe.result;
   }
 
   private create(peerId: string, role: Peer['role']): Peer {
@@ -306,6 +272,7 @@ export class RoomPeers {
           sender.track?.kind === 'audio' && sender.track.readyState !== 'ended',
       );
     const target = peer.controller.target(this.fairBitrate(peer));
+    const codec = preferredVideoCodec(this.preferences);
     const senders = peer.connection
       .getSenders()
       .filter(
@@ -314,6 +281,7 @@ export class RoomPeers {
       );
     const signature = JSON.stringify([
       target,
+      codec,
       senders.map((sender) => sender.track?.getSettings()),
       audioSenders.length,
     ]);
@@ -352,8 +320,12 @@ export class RoomPeers {
         );
         if (!active.length) continue;
         const scale = resolutionScale(sender.track!.getSettings(), target);
+        // Switches GPU (H264) and CPU (VP8) encoding live, among the codecs
+        // this viewer already accepted. Absent: the negotiated codec stays.
+        const selected = negotiatedCodec(parameters.codecs, codec);
         parameters.degradationPreference = target.degradationPreference;
         for (const encoding of active) {
+          if (selected) (encoding as CodecEncoding).codec = selected;
           encoding.maxBitrate = Math.max(
             1,
             Math.floor(
@@ -363,7 +335,23 @@ export class RoomPeers {
           encoding.maxFramerate = target.fps;
           if (scale !== undefined) encoding.scaleResolutionDownBy = scale;
         }
-        await sender.setParameters(parameters);
+        try {
+          await sender.setParameters(parameters);
+        } catch (error) {
+          if (!selected) throw error;
+          // A browser that cannot switch codecs keeps the limits applied.
+          if (!this.current(peerId, peer)) return;
+          const fallback = sender.getParameters();
+          for (const encoding of fallback.encodings ?? []) {
+            if (encoding.active === false) continue;
+            const limits = active[0];
+            encoding.maxBitrate = limits.maxBitrate;
+            encoding.maxFramerate = limits.maxFramerate;
+            if (scale !== undefined) encoding.scaleResolutionDownBy = scale;
+          }
+          fallback.degradationPreference = target.degradationPreference;
+          await sender.setParameters(fallback);
+        }
         if (!this.current(peerId, peer)) return;
       }
       peer.parameterError = audioParameterError;
@@ -390,15 +378,9 @@ export class RoomPeers {
           peer.connection.addTrack(track, stream);
         if (typeof RTCRtpSender !== 'undefined') {
           const codecs = RTCRtpSender.getCapabilities('video')?.codecs ?? [];
-          const preferred =
-            this.preferences.preferredCodec ??
-            (await this.automaticCodec(codecs.map((codec) => codec.mimeType)));
-          if (!this.current(peerId, peer)) return;
-          const mime = preferred && `video/${preferred}`.toLowerCase();
-          if (
-            preferred &&
-            codecs.some((codec) => codec.mimeType.toLowerCase() === mime)
-          ) {
+          const preferred = preferredVideoCodec(this.preferences);
+          const mime = `video/${preferred}`.toLowerCase();
+          if (codecs.some((codec) => codec.mimeType.toLowerCase() === mime)) {
             const ordered = orderCodecs(codecs, preferred);
             for (const transceiver of peer.connection.getTransceivers()) {
               if (transceiver.sender.track?.kind === 'video') {

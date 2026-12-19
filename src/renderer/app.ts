@@ -30,6 +30,8 @@ import { createNotifier } from './ui/feedback/notifications';
 import { syncRoomMembers, createRoomMemberState } from './features/session';
 import { createAppRoomTransport } from './features/session/connection/app-room-transport';
 import { createSessionTerminationController } from './features/session/lifecycle/termination-controller';
+import { createAutoRejoin } from './features/session/lifecycle/auto-rejoin';
+import { createQualityLog } from './features/quality/quality-log';
 import { createApplicationMessages } from './features/session/messaging/application-messages';
 import { createApplicationPeerRuntime } from './features/session/peers/application-peer-runtime';
 import { createConnectionController } from './features/session/connection/connection-controller';
@@ -185,6 +187,10 @@ const roomBoard = createRoomBoard({
     window.matchMedia('(prefers-reduced-motion: reduce)').matches,
 });
 const recordLog = createRendererLogger(api, () => sessionEpoch);
+/** Periodic stream quality, numbers only, for the exported report. */
+const qualityLog = createQualityLog(({ role, ...details }) =>
+  recordLog('stream.quality', { role, ...details }),
+);
 bindRendererErrorLogging(recordLog);
 let nativeForeground = !api;
 let config: AppConfig = {
@@ -337,6 +343,7 @@ const { publicationWatcher, createPeers, clearWatchMedia, createWatchPeers } =
     getViewers: () => viewers,
     setMetrics: (value) => {
       latestMetrics = value;
+      qualityLog.observe(value, Date.now());
     },
   });
 const roomTransport = createAppRoomTransport({
@@ -382,8 +389,14 @@ const roomTransport = createAppRoomTransport({
   },
   render,
   notify: (message) => notify(message),
-  leaveRoom: () => leaveRoom(),
-  connectRoom: (kind) => connectRoom(kind),
+  leaveRoom: () => {
+    autoRejoin.cancel();
+    leaveRoom();
+  },
+  connectRoom: (kind) => {
+    autoRejoin.cancel();
+    return connectRoom(kind);
+  },
 }));
 function refreshAudioPublication(): void {
   if (multiState() && isLocalSharing() && localPublicationId)
@@ -594,6 +607,7 @@ const { applyRoomState } = createAppSnapshotController({
     remoteStream = null;
     receiveMuted = true;
     latestMetrics = [];
+    qualityLog.flush(Date.now());
     clearTimeout(remoteTimer);
   },
   saveLegacySnapshot: (snapshot, nextRoom) => {
@@ -616,6 +630,7 @@ const { applyRoomState } = createAppSnapshotController({
     stopTracks(remoteStream);
     remoteStream = null;
     latestMetrics = [];
+    qualityLog.flush(Date.now());
     metricsStartedAt = 0;
     clearTimeout(remoteTimer);
   },
@@ -696,7 +711,8 @@ const onMessage = createApplicationMessages({
     },
     removePeer: (peerId) => peers?.remove(peerId),
     log: recordLog,
-    leaveRoom: (text, kind, tellServer) => leaveRoom(text, kind, tellServer),
+    leaveRoom: (text, kind, tellServer) =>
+      leaveLostRoom(text, kind, tellServer),
     stopSharing,
     clearWatchMedia,
     clearWatchSelection: () => {
@@ -707,6 +723,7 @@ const onMessage = createApplicationMessages({
     applyRoomState,
     stopRemotePlayback: (stream) => {
       latestMetrics = [];
+      qualityLog.flush(Date.now());
       metricsStartedAt = 0;
       clearTimeout(remoteTimer);
       peers?.clear();
@@ -714,6 +731,49 @@ const onMessage = createApplicationMessages({
     },
   },
 });
+/** Group of the room this person created, to recreate it there. */
+let createdGroupKey: string | undefined;
+
+/**
+ * Leaves the room as before; when the link was being recovered (resume
+ * refused or past its deadline), also starts entering the same room again.
+ */
+function leaveLostRoom(
+  text: string,
+  kind: 'error' | 'info',
+  tellServer: false,
+): void {
+  const lost =
+    signalRecovering && room
+      ? {
+          role: room.role,
+          code: room.code,
+          ...(room.role === 'host' && createdGroupKey
+            ? { groupKey: createdGroupKey }
+            : {}),
+        }
+      : null;
+  leaveRoom(text, kind, tellServer);
+  if (lost) autoRejoin.start(lost);
+}
+
+const autoRejoin = createAutoRejoin({
+  rejoin: async (lost) => {
+    if (lost.role === 'viewer') {
+      joinCode = lost.code;
+      await connectRoom('join');
+    } else await connectRoom('create', lost.code, lost.groupKey);
+    // The room is confirmed by a later server message, not by connectRoom.
+    const deadline = Date.now() + 15_000;
+    while (busy === 'room' && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 250));
+  },
+  inRoom: () => !!room,
+  busy: () => busy === 'room',
+  notify: (message, kind) => notify(message, kind),
+  log: (event, details) => recordLog(event, details),
+});
+
 const { connectRoom } = createConnectionController({
   getState: () => ({
     api,
@@ -766,7 +826,7 @@ const { connectRoom } = createConnectionController({
   render,
   notify,
   leaveRoom: (message, kind, tellServer) =>
-    leaveRoom(message, kind, tellServer),
+    leaveLostRoom(message, kind, tellServer),
   disconnectCurrentSocket: () => socket?.disconnect(),
   stopPeers: () => {
     peers?.dispose();
@@ -779,6 +839,7 @@ const { connectRoom } = createConnectionController({
   },
   clearMetrics: () => {
     latestMetrics = [];
+    qualityLog.flush(Date.now());
   },
   setConnectionReconnecting: (value) => {
     connectionReconnecting = value;
@@ -927,6 +988,7 @@ const hotkeySettings = createHotkeySettings({
   api,
   notify,
   render,
+  systemAudioSupported: () => config.systemAudioSupported,
   focus: (selector) =>
     requestAnimationFrame(() =>
       root.querySelector<HTMLElement>(selector)?.focus(),
@@ -944,13 +1006,15 @@ const hotkeyRunner = createHotkeyRunner({
           : 'ready',
   isSharing: isLocalSharing,
   systemAudioSupported: () => config.systemAudioSupported,
-  prepareSource: (source, includeAudio) => {
+  sharingAudio: () => liveAudio(localStream).length > 0,
+  shareOptions: () => hotkeySettings.view().settings.share,
+  prepareSource: (source, audio) => {
     if (modal === 'sources') modal = null;
     sources = [source];
     sourcePage = 'screen';
     selectedSource = source.id;
-    includeSystemAudio = includeAudio;
-    excludeDiscordAudio = false;
+    includeSystemAudio = audio.system;
+    excludeDiscordAudio = audio.excludeDiscord;
   },
   startSharing,
   stopSharing: () => stopCaptureAction(),
@@ -958,9 +1022,20 @@ const hotkeyRunner = createHotkeyRunner({
 });
 api?.onHotkey((action) => void hotkeyRunner.run(action));
 void hotkeySettings.load();
+root.addEventListener('focusin', (event) => {
+  if ((event.target as Element | null)?.id === 'hotkey-share-screen')
+    void hotkeySettings.refreshScreens();
+});
 root.addEventListener('change', (event) => {
   const target = event.target;
+  if (
+    target instanceof HTMLSelectElement &&
+    target.id === 'hotkey-share-screen'
+  )
+    hotkeySettings.setScreen(target.value);
   if (!(target instanceof HTMLInputElement)) return;
+  if (target.name === 'hotkey-share-audio' && target.checked)
+    hotkeySettings.setAudio(target.value);
   if (target.id === 'hotkeys-enabled')
     hotkeySettings.setEnabled(target.checked);
   if (target.id === 'sound-enabled')
@@ -1189,9 +1264,12 @@ const groups = createGroupsFeature({
       notify('Saia da sala atual antes de criar outra.', 'error');
       return;
     }
+    autoRejoin.cancel();
+    createdGroupKey = groupKey;
     void connectRoom('create', '', groupKey);
   },
   joinRoom: (code) => {
+    autoRejoin.cancel();
     if (room) requestRoomSwitch({ kind: 'join', code });
     else {
       joinCode = code;
@@ -1394,7 +1472,24 @@ function syncRoomBoard(): void {
   });
 }
 
+let appliedPriority: 'high' | 'normal' = 'normal';
+
+/**
+ * Keeps Discorja above normal priority only while this person transmits
+ * with that option on; any other moment goes back to normal.
+ */
+function syncStreamPriority(): void {
+  const wanted =
+    isLocalSharing() && preferences.processPriority === 'high'
+      ? 'high'
+      : 'normal';
+  if (!api || wanted === appliedPriority) return;
+  appliedPriority = wanted;
+  void api.setStreamPriority(wanted).catch(() => undefined);
+}
+
 function render(): void {
+  syncStreamPriority();
   roomSounds.update(roomSoundSnapshot());
   syncRoomBoard();
   if (activePage !== 'settings') profileDraft = null;

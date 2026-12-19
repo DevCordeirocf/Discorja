@@ -29,6 +29,12 @@ export interface QualityPanelProps {
 
 const CODECS = ['auto', 'H264', 'VP8', 'VP9', 'AV1'] as const;
 
+const ENCODER_NOTES = {
+  auto: 'Automático: usa a GPU (placa de vídeo) quando ela tem codificador; senão, a CPU (processador).',
+  gpu: 'GPU = placa de vídeo, em H264. Escolha quando o jogo pesa no processador (CPU).',
+  cpu: 'CPU = processador, em VP8. Escolha quando o jogo pesa na placa de vídeo (GPU).',
+} as const;
+
 /**
  * Configurações › Transmissão. Changes apply right away: the delegated
  * `change` listener reads these controls (`readQualityControls`) by id.
@@ -137,12 +143,68 @@ export function QualityPanel(view: QualityPanelProps) {
         <SettingsRow
           copy={
             <>
+              <span id="settings-encoder-label" className={ROW_TITLE}>
+                Processar o vídeo na
+              </span>
+              <small className={`${ROW_NOTE} font-medium text-text`}>
+                GPU = placa de vídeo · CPU = processador
+              </small>
+              <small className={ROW_NOTE}>
+                {ENCODER_NOTES[selected.encoder ?? 'auto']} Troca sem parar a
+                transmissão.
+              </small>
+            </>
+          }
+          control={
+            <Segmented
+              id="settings-encoder"
+              labelId="settings-encoder-label"
+              value={selected.encoder ?? 'auto'}
+              options={[
+                { value: 'auto', label: 'Automático' },
+                { value: 'gpu', label: 'GPU' },
+                { value: 'cpu', label: 'CPU' },
+              ]}
+              disabled={disabled}
+            />
+          }
+        />
+        <SettingsRow
+          copy={
+            <>
+              <span id="settings-priority-label" className={ROW_TITLE}>
+                Prioridade durante a transmissão
+              </span>
+              <small className={ROW_NOTE}>
+                {selected.processPriority === 'high'
+                  ? 'Alta: o Windows dá preferência ao Discorja enquanto você transmite, para o jogo não travar a captura. O jogo pode perder alguns FPS.'
+                  : 'Normal: o Windows divide o computador igualmente entre o jogo e o Discorja.'}{' '}
+                Volta ao normal quando a transmissão para.
+              </small>
+            </>
+          }
+          control={
+            <Segmented
+              id="settings-priority"
+              labelId="settings-priority-label"
+              value={selected.processPriority ?? 'normal'}
+              options={[
+                { value: 'normal', label: 'Normal' },
+                { value: 'high', label: 'Alta' },
+              ]}
+              disabled={disabled}
+            />
+          }
+        />
+        <SettingsRow
+          copy={
+            <>
               <label className={ROW_TITLE} htmlFor="settings-preferred-codec">
                 Formato de vídeo
               </label>
               <small className={ROW_NOTE}>
-                Automático prefere codificação por hardware quando o sistema
-                indica suporte. Vale a partir da próxima transmissão.
+                Usado com o processamento em Automático; Automático envia H264.
+                Vale a partir da próxima transmissão.
               </small>
             </>
           }

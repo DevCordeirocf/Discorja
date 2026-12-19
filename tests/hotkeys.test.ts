@@ -6,23 +6,30 @@ import {
   acceleratorKeys,
   acceleratorSpoken,
   DEFAULT_HOTKEYS,
+  DEFAULT_SHARE_OPTIONS,
   hotkeyWarning,
   isHotkeyAction,
   normalizeAccelerator,
   parseStoredHotkeys,
   validateHotkeySettings,
+  validateShareOptions,
   type HotkeyState,
 } from '../src/shared/hotkeys';
 import { GlobalHotkeys, HOTKEY_PAUSE_LIMIT_MS } from '../src/electron/hotkeys';
+import { hotkeyScreens, resolveHotkeyScreen } from '../src/electron/capture';
 import {
   createHotkeyRunner,
   createHotkeySettings,
   type HotkeyRunnerDeps,
+  type HotkeySettingsView,
 } from '../src/renderer/features/hotkeys';
 import { HotkeySettingsPanel } from '../src/renderer/views/hotkeys-settings';
 import type { DiscorjaAPI } from '../src/shared/protocol';
+import type { HotkeyShareOptions } from '../src/shared/hotkeys';
 
 afterEach(() => vi.useRealTimers());
+
+const share = DEFAULT_SHARE_OPTIONS;
 
 const key = (
   code: string,
@@ -97,7 +104,11 @@ describe('Formato dos atalhos', () => {
         enabled: true,
         bindings: { 'toggle-share': 'ctrl+alt+s' },
       }),
-    ).toEqual({ enabled: true, bindings: { 'toggle-share': 'Ctrl+Alt+S' } });
+    ).toEqual({
+      enabled: true,
+      bindings: { 'toggle-share': 'Ctrl+Alt+S' },
+      share,
+    });
     for (const value of [
       null,
       { enabled: 'sim', bindings: {} },
@@ -117,7 +128,49 @@ describe('Formato dos atalhos', () => {
           'stop-share': 'Ctrl+Alt+X',
         },
       }),
-    ).toEqual({ enabled: true, bindings: { 'toggle-share': 'Ctrl+Shift+F9' } });
+    ).toEqual({
+      enabled: true,
+      bindings: { 'toggle-share': 'Ctrl+Shift+F9' },
+      share,
+    });
+  });
+
+  it('valida a tela e o áudio do atalho, com padrão para arquivos antigos', () => {
+    expect(validateShareOptions(undefined)).toEqual({
+      screen: 'pointer',
+      audio: 'system',
+    });
+    expect(
+      validateShareOptions({
+        screen: 'display:2528732444',
+        screenLabel: 'Tela 2 · 2560×1440',
+        audio: 'exclude-discord',
+      }),
+    ).toEqual({
+      screen: 'display:2528732444',
+      screenLabel: 'Tela 2 · 2560×1440',
+      audio: 'exclude-discord',
+    });
+    // The label only matters for a specific monitor.
+    expect(
+      validateShareOptions({
+        screen: 'primary',
+        screenLabel: 'x',
+        audio: 'none',
+      }),
+    ).toEqual({ screen: 'primary', audio: 'none' });
+    expect(
+      validateShareOptions({ screen: 'display:7', audio: 'system' })
+        .screenLabel,
+    ).toBe('Tela escolhida');
+    for (const value of [
+      null,
+      { screen: 'window:1', audio: 'system' },
+      { screen: 'display:abc', audio: 'system' },
+      { screen: 'pointer', audio: 'microfone' },
+      { screen: 'display:1', screenLabel: 'x'.repeat(81), audio: 'none' },
+    ])
+      expect(() => validateShareOptions(value)).toThrow();
   });
 
   it('volta ao padrão desativado quando o arquivo salvo é inválido', () => {
@@ -182,7 +235,7 @@ describe('Registro global de atalhos', () => {
       }),
     };
   };
-  const enabled = { enabled: true, bindings: { 'toggle-share': 'F9' } };
+  const enabled = { enabled: true, bindings: { 'toggle-share': 'F9' }, share };
 
   it('não registra nada enquanto o atalho está desativado', () => {
     const shortcuts = backend();
@@ -213,6 +266,7 @@ describe('Registro global de atalhos', () => {
     hotkeys.apply({
       enabled: true,
       bindings: { 'toggle-share': 'Ctrl+Shift+F9' },
+      share,
     });
     expect([...shortcuts.active.keys()]).toEqual(['Ctrl+Shift+F9']);
     hotkeys.dispose();
@@ -240,16 +294,21 @@ describe('Ação do atalho', () => {
     let sharing = false;
     const deps = {
       api: {
-        getPointerScreenSource: vi.fn(async () => ({
-          id: 'screen:2:0',
-          name: 'Tela 2',
-          kind: 'screen' as const,
-          thumbnail: '',
+        getHotkeyScreenSource: vi.fn(async () => ({
+          ok: true,
+          source: {
+            id: 'screen:2:0',
+            name: 'Tela 2',
+            kind: 'screen' as const,
+            thumbnail: '',
+          },
         })),
       } as unknown as DiscorjaAPI,
+      shareOptions: () => share as HotkeyShareOptions,
       readiness: vi.fn(() => 'ready' as const),
       isSharing: () => sharing,
       systemAudioSupported: () => true,
+      sharingAudio: () => true,
       prepareSource: vi.fn(),
       startSharing: vi.fn(async () => {
         sharing = true;
@@ -268,7 +327,7 @@ describe('Ação do atalho', () => {
     await run('toggle-share');
     expect(deps.prepareSource).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'screen:2:0' }),
-      true,
+      { system: true, excludeDiscord: false },
     );
     expect(deps.startSharing).toHaveBeenCalledOnce();
     expect(deps.notify).toHaveBeenLastCalledWith(
@@ -278,6 +337,67 @@ describe('Ação do atalho', () => {
     await run('toggle-share');
     expect(deps.stopSharing).toHaveBeenCalledOnce();
     expect(deps.startSharing).toHaveBeenCalledOnce();
+  });
+
+  it('não promete áudio quando a transmissão começou só com vídeo', async () => {
+    const { deps, run } = runner({ sharingAudio: () => false });
+    await run('toggle-share');
+    expect(deps.prepareSource).toHaveBeenCalledWith(expect.anything(), {
+      system: true,
+      excludeDiscord: false,
+    });
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      'Transmitindo a tela onde está o mouse.',
+      'success',
+    );
+  });
+
+  it('usa a tela e o áudio escolhidos nas configurações', async () => {
+    const { deps, run } = runner({
+      shareOptions: () => ({
+        screen: 'display:7',
+        screenLabel: 'Tela 2 · 2560×1440',
+        audio: 'exclude-discord',
+      }),
+    });
+    await run('toggle-share');
+    expect(deps.prepareSource).toHaveBeenCalledWith(expect.anything(), {
+      system: true,
+      excludeDiscord: true,
+    });
+    expect(deps.notify).toHaveBeenLastCalledWith(
+      'Transmitindo a Tela 2 · 2560×1440, com áudio sem o Discord.',
+      'success',
+    );
+    const silent = runner({
+      shareOptions: () => ({ screen: 'primary', audio: 'none' }),
+      sharingAudio: () => false,
+    });
+    await silent.run('toggle-share');
+    expect(silent.deps.prepareSource).toHaveBeenCalledWith(expect.anything(), {
+      system: false,
+      excludeDiscord: false,
+    });
+    expect(silent.deps.notify).toHaveBeenLastCalledWith(
+      'Transmitindo a tela principal.',
+      'success',
+    );
+  });
+
+  it('mostra erro e não transmite outra tela quando a escolhida sumiu', async () => {
+    const { deps, run } = runner();
+    vi.mocked(deps.api!.getHotkeyScreenSource).mockResolvedValueOnce({
+      ok: false,
+      reason: 'screen-missing',
+      label: 'Tela 2 · 2560×1440',
+    });
+    await run('toggle-share');
+    expect(deps.prepareSource).not.toHaveBeenCalled();
+    expect(deps.startSharing).not.toHaveBeenCalled();
+    expect(deps.notify).toHaveBeenCalledWith(
+      'A tela escolhida para o atalho (Tela 2 · 2560×1440) não está mais disponível. Escolha outra em Configurações › Atalhos.',
+      'error',
+    );
   });
 
   it('ignora toques repetidos enquanto a transmissão começa', async () => {
@@ -291,7 +411,7 @@ describe('Ação do atalho', () => {
     for (const readiness of ['no-room', 'not-host', 'busy'] as const) {
       const { deps, run } = runner({ readiness: () => readiness });
       await run('toggle-share');
-      expect(deps.api!.getPointerScreenSource).not.toHaveBeenCalled();
+      expect(deps.api!.getHotkeyScreenSource).not.toHaveBeenCalled();
       expect(deps.startSharing).not.toHaveBeenCalled();
       expect(deps.notify).toHaveBeenCalledWith(expect.any(String), 'info');
     }
@@ -310,9 +430,21 @@ describe('Ação do atalho', () => {
 
 describe('Configurações › Atalhos', () => {
   const state: HotkeyState = {
-    settings: { enabled: true, bindings: { 'toggle-share': 'Ctrl+Alt+S' } },
+    settings: {
+      enabled: true,
+      bindings: { 'toggle-share': 'Ctrl+Alt+S' },
+      share,
+    },
     status: { 'toggle-share': 'active' },
   };
+  const screens = [
+    {
+      id: 'display:1' as const,
+      label: 'Tela 1 (principal) · 1920×1080',
+      primary: true,
+    },
+    { id: 'display:2' as const, label: 'Tela 2 · 2560×1440', primary: false },
+  ];
   const keyEvent = (
     code: string,
     mods: Parameters<typeof key>[1] = {},
@@ -327,6 +459,7 @@ describe('Configurações › Atalhos', () => {
       getHotkeys: vi.fn(async () => state),
       saveHotkeys: vi.fn(async (settings) => ({ ...state, settings })),
       pauseHotkeys: vi.fn(async () => undefined),
+      getHotkeyScreens: vi.fn(async () => screens),
     } as unknown as DiscorjaAPI;
     const notify = vi.fn();
     const controller = createHotkeySettings({
@@ -367,18 +500,76 @@ describe('Configurações › Atalhos', () => {
     expect(api.saveHotkeys).not.toHaveBeenCalled();
   });
 
-  it('mostra a tecla, o aviso e rótulos acessíveis', () => {
-    const html = renderToStaticMarkup(
+  it('salva a tela e o áudio escolhidos', async () => {
+    const { api, controller } = setup();
+    await controller.load();
+    expect(controller.view().screens).toEqual(screens);
+    controller.setScreen('display:2');
+    await vi.waitFor(() => expect(api.saveHotkeys).toHaveBeenCalledTimes(1));
+    expect(controller.view().settings.share).toEqual({
+      screen: 'display:2',
+      screenLabel: 'Tela 2 · 2560×1440',
+      audio: 'system',
+    });
+    controller.setAudio('none');
+    await vi.waitFor(() => expect(api.saveHotkeys).toHaveBeenCalledTimes(2));
+    expect(controller.view().settings.share.audio).toBe('none');
+    // Unknown values from the page are ignored.
+    controller.setScreen('display:99');
+    controller.setAudio('microfone');
+    expect(api.saveHotkeys).toHaveBeenCalledTimes(2);
+  });
+
+  const panel = (overrides: Partial<HotkeySettingsView> = {}) =>
+    renderToStaticMarkup(
       createElement(HotkeySettingsPanel, {
         view: {
           available: true,
-          settings: { enabled: true, bindings: { 'toggle-share': 'Shift+Up' } },
+          settings: {
+            enabled: true,
+            bindings: { 'toggle-share': 'Shift+Up' },
+            share,
+          },
           status: { 'toggle-share': 'unavailable' },
           recording: null,
           saving: false,
+          screens,
+          systemAudioSupported: true,
+          ...overrides,
         },
       }),
     );
+
+  it('mostra as opções de tela e áudio, e a tela salva desconectada', () => {
+    const html = panel();
+    expect(html).toContain('id="hotkey-share-screen"');
+    expect(html).toContain('Onde está o mouse');
+    expect(html).toContain('Tela 2 · 2560×1440');
+    expect(html).toContain('aria-labelledby="hotkey-share-audio-label"');
+    expect(html).toMatch(
+      /id="hotkey-share-audio-system" name="hotkey-share-audio" checked=""/,
+    );
+    expect(html).toContain('id="hotkey-share-audio-exclude-discord"');
+    const missing = panel({
+      settings: {
+        enabled: true,
+        bindings: { 'toggle-share': 'F9' },
+        share: {
+          screen: 'display:9',
+          screenLabel: 'Tela 3 · 1280×1024',
+          audio: 'system',
+        },
+      },
+    });
+    expect(missing).toContain('Tela 3 · 1280×1024 (não conectada)');
+    expect(missing).toContain('A tela escolhida não está conectada.');
+    expect(panel({ systemAudioSupported: false })).toContain(
+      'só pode ser transmitido no Windows',
+    );
+  });
+
+  it('mostra a tecla, o aviso e rótulos acessíveis', () => {
+    const html = panel();
     expect(html).toContain('id="hotkeys-enabled"');
     expect(html).toContain('<kbd');
     expect(html).toContain(
@@ -386,5 +577,45 @@ describe('Configurações › Atalhos', () => {
     );
     expect(html).toContain('deixa de funcionar nos outros programas');
     expect(html).toContain('Outro programa já usa esta combinação.');
+  });
+});
+
+describe('Tela do atalho no processo principal', () => {
+  const screens = [
+    { id: 'screen:0:0', display_id: '1' },
+    { id: 'screen:1:0', display_id: '2' },
+  ];
+  const displays = { pointer: '2', primary: '1' };
+
+  it('escolhe a tela do mouse, a principal ou um monitor específico', () => {
+    expect(resolveHotkeyScreen(screens, 'pointer', displays)).toBe(screens[1]);
+    expect(resolveHotkeyScreen(screens, 'primary', displays)).toBe(screens[0]);
+    expect(resolveHotkeyScreen(screens, 'display:2', displays)).toBe(
+      screens[1],
+    );
+  });
+
+  it('informa o monitor desconectado em vez de trocar de tela', () => {
+    expect(resolveHotkeyScreen(screens, 'display:9', displays)).toBe('missing');
+    expect(resolveHotkeyScreen([], 'pointer', displays)).toBeUndefined();
+  });
+
+  it('rotula os monitores em ordem, com a resolução real', () => {
+    expect(
+      hotkeyScreens(
+        [
+          { id: 1, size: { width: 1280, height: 720 }, scaleFactor: 1.5 },
+          { id: 2, size: { width: 2560, height: 1440 }, scaleFactor: 1 },
+        ],
+        1,
+      ),
+    ).toEqual([
+      {
+        id: 'display:1',
+        label: 'Tela 1 (principal) · 1920×1080',
+        primary: true,
+      },
+      { id: 'display:2', label: 'Tela 2 · 2560×1440', primary: false },
+    ]);
   });
 });

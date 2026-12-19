@@ -34,6 +34,15 @@ describe('preferências e limites de qualidade', () => {
     controller.configure({ ...preference, videoBitrateMbps: undefined });
     expect(controller.target(50_000_000).bitrate).toBe(12_000_000);
   });
+  it('guarda a prioridade alta e descarta valores desconhecidos', () => {
+    expect(
+      normalizePreferences({ processPriority: 'high' }).processPriority,
+    ).toBe('high');
+    for (const value of ['normal', 'realtime', true])
+      expect(
+        normalizePreferences({ processPriority: value }).processPriority,
+      ).toBeUndefined();
+  });
   it('valida preferências persistidas e limita o orçamento de upload', () => {
     expect(normalizePreferences(null)).toEqual(DEFAULT_STREAM_PREFERENCES);
     expect(
@@ -114,9 +123,9 @@ describe('adaptação conservadora por espectador', () => {
     });
     controller.observe({}, -10_000);
     const base = controller.target(Infinity);
-    expect(controller.observe({ limitation: 'cpu' }, 0)).toBe(false);
-    expect(controller.observe({ limitation: 'cpu' }, 2000)).toBe(false);
-    expect(controller.observe({ limitation: 'cpu' }, 4000)).toBe(true);
+    expect(controller.observe({ limitation: 'bandwidth' }, 0)).toBe(false);
+    expect(controller.observe({ limitation: 'bandwidth' }, 2000)).toBe(false);
+    expect(controller.observe({ limitation: 'bandwidth' }, 4000)).toBe(true);
     expect(controller.target(Infinity).bitrate).toBeLessThan(base.bitrate);
     for (let time = 6000; time < 14000; time += 2000)
       expect(controller.observe({ limitation: 'bandwidth' }, time)).toBe(false);
@@ -230,6 +239,31 @@ describe('adaptação conservadora por espectador', () => {
       height: 720,
       fps: 30,
     });
+  });
+  it('com o processador no limite reduz resolução e FPS, sem cortar a taxa', () => {
+    const controller = new AdaptiveQuality({
+      ...DEFAULT_STREAM_PREFERENCES,
+      preset: '1080p60',
+      content: 'motion',
+    });
+    controller.observe({}, -10_000);
+    const base = controller.target(Infinity);
+    for (let i = 0; i < 60; i++)
+      controller.observe({ limitation: 'cpu' }, i * 2000);
+    const reduced = controller.target(Infinity);
+    expect(reduced.bitrate).toBe(base.bitrate);
+    expect(reduced.height).toBeLessThan(base.height);
+    expect(reduced.fps).toBeLessThan(base.fps);
+    // Even at the last level, at least 360 lines remain.
+    expect(reduced).toMatchObject({ width: 720, height: 404 });
+    const small = new AdaptiveQuality({
+      ...DEFAULT_STREAM_PREFERENCES,
+      preset: '720p30',
+      content: 'motion',
+    });
+    small.observe({}, -10_000);
+    for (let i = 0; i < 60; i++) small.observe({ limitation: 'cpu' }, i * 2000);
+    expect(small.target(Infinity)).toMatchObject({ width: 640, height: 360 });
   });
   it('ausência de estatísticas não restaura qualidade nem apaga dificuldades sustentadas', () => {
     const controller = new AdaptiveQuality(DEFAULT_STREAM_PREFERENCES);

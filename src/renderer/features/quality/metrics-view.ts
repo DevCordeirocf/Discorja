@@ -176,7 +176,13 @@ export function patchMetrics(root: HTMLElement, state: MetricsViewState): void {
       );
     if (metric?.levelLabel) detail.push(metric.levelLabel);
     if (metric?.limitation === 'cpu')
-      detail.push('O computador está limitando o vídeo.');
+      detail.push(
+        metric.powerEfficientEncoder === false
+          ? 'O processador (CPU) está limitando o vídeo. Se o jogo pesa mais no processador, experimente “Processar o vídeo na” GPU (placa de vídeo).'
+          : metric.powerEfficientEncoder
+            ? 'A placa de vídeo (GPU) está limitando o vídeo. Se o jogo pesa mais na placa de vídeo, experimente “Processar o vídeo na” CPU (processador).'
+            : 'O computador está limitando o vídeo.',
+      );
     if (metric?.limitation === 'bandwidth')
       detail.push('A conexão está limitando o vídeo.');
     if (metric?.limitation === 'other')
@@ -203,10 +209,10 @@ export function patchMetrics(root: HTMLElement, state: MetricsViewState): void {
     if (metric?.direction === 'outbound')
       detail.push(
         metric.powerEfficientEncoder === undefined
-          ? 'Aceleração: não informada.'
+          ? 'Processamento: não informado.'
           : metric.powerEfficientEncoder
-            ? 'Codificador eficiente informado pelo navegador.'
-            : 'Codificador eficiente não informado como ativo.',
+            ? 'Processando na placa de vídeo (GPU).'
+            : 'Processando no processador (CPU).',
       );
     if (finiteMetric(metric?.jitterMs))
       detail.push(`Jitter ${measured(metric.jitterMs)} ms.`);
