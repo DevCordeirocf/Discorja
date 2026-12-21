@@ -120,7 +120,7 @@ sequenceDiagram
     S-->>E: room-closed
 ```
 
-O código nasce na criação e expira a partir desse momento, mesmo sem captura. Parar vídeo muda o estado de compartilhamento; não altera o código nem prolonga a validade. Cada participante pertence a uma sala por conexão e recebe um identificador aleatório de sessão.
+O código nasce na criação e só expira por falta de uso: enquanto houver um espectador ou uma transmissão na sala, o prazo é renovado (verificado a cada cerca de 10 segundos e a cada mensagem). O prazo `ROOM_TTL_MS` conta a partir do último momento em que a sala estava em uso, ou da criação se ninguém entrou. Parar vídeo muda o estado de compartilhamento; não altera o código. Cada participante pertence a uma sala por conexão e recebe um identificador aleatório de sessão.
 
 ### Contrato de sinalização
 

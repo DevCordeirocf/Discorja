@@ -83,7 +83,7 @@ O servidor não depende de um arquivo gravável dentro do container. A retençã
 4. Compare `signal.closed`, `signal.retry`, `signal.recovery-failed` e `power.suspend` com os eventos da hospedagem. Um novo `server.started` com outro `runId` indica uma nova execução do processo. Uma parada brusca pode não registrar `server.stopping`.
 5. Se a plataforma matou o processo, investigue seus eventos de reinício, suspensão, memória e deploy. O app não consegue deduzir sozinho qual desses motivos ocorreu.
 
-O teste com relógio simulado mantém uma sala com apenas o dono após 21 minutos e só expira no prazo padrão de quatro horas nos protocolos 1, 2 e 3. Ele valida a regra de expiração; não reproduz uma sessão de 21 minutos na hospedagem real. A causa do relato original ainda precisa ser observada com os logs ativados.
+O teste com relógio simulado mantém a sala após 21 minutos sem mensagens e além de quatro horas com um espectador, e só a expira quatro horas depois de o dono ficar sozinho, nos protocolos 1, 2 e 3. Ele valida a regra de expiração; não reproduz uma sessão de 21 minutos na hospedagem real. A causa do relato original ainda precisa ser observada com os logs ativados.
 
 ## Validação local
 
