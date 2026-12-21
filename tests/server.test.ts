@@ -665,6 +665,9 @@ describe('sinalização Discorja', () => {
       participantSessions: 2,
       roomMemberships: 2,
     });
+    // A room only expires once nobody besides the host is in it.
+    returned.send({ type: 'leave-room' });
+    await host.next('viewer-left');
     time += 60001;
     expect(await read()).toMatchObject({
       websocketConnections: 2,
@@ -1017,7 +1020,7 @@ describe('sinalização Discorja', () => {
   });
 
   it.each([1, 2, 3] as const)(
-    'mantém a sala sem interação após 20 minutos no protocolo %i e respeita o prazo padrão de quatro horas',
+    'no protocolo %i, mantém a sala em uso além de quatro horas e expira quatro horas após ficar sem uso',
     async (protocol) => {
       const createdAt = 1000;
       let clock = createdAt;
@@ -1050,23 +1053,30 @@ describe('sinalização Discorja', () => {
       if (protocol === 1) await join(viewer, room.code);
       else await modernJoin(viewer, room.code);
 
-      clock = createdAt + 4 * 60 * 60 * 1000 - 1;
+      // While someone is watching, the room outlives the four-hour TTL.
+      const hour = 60 * 60 * 1000;
+      clock = createdAt + 5 * hour;
+      expect(await roomCount()).toBe(1);
+
+      // Once the host is alone again, the TTL starts counting from the last use.
+      const lastUse = clock;
+      viewer.send({ type: 'leave-room' });
+      if (protocol === 1) await host.next('viewer-left');
+      else await state(host, (value) => value.participants.length === 1);
+      clock = lastUse + 4 * hour - 1;
       expect(await roomCount()).toBe(1);
       clock += 1;
       expect(await roomCount()).toBe(0);
       const ended = logs.find((entry) => entry.event === 'room.ended');
       expect(ended?.details).toMatchObject({
         reason: 'expired',
-        durationMs: 14400000,
+        durationMs: 9 * hour,
         protocol,
-        participants: 2,
+        participants: 1,
       });
       expect(ended?.details?.roomId).toMatch(/^[a-f0-9-]{36}$/);
       expect(JSON.stringify(logs)).not.toContain(room.code);
       expect(await host.next('room-closed')).toMatchObject({
-        reason: 'expired',
-      });
-      expect(await viewer.next('room-closed')).toMatchObject({
         reason: 'expired',
       });
     },
@@ -1081,11 +1091,7 @@ describe('sinalização Discorja', () => {
     });
     const [host, viewer] = await Promise.all([connect(url), connect(url)]);
     const room = await createRoom(host);
-    await join(viewer, room.code);
     clock += 101;
-    expect(await viewer.next('room-closed')).toMatchObject({
-      reason: 'expired',
-    });
     expect(await host.next('room-closed')).toMatchObject({ reason: 'expired' });
     viewer.send({ type: 'join-room', code: room.code, name: 'Amigo' });
     expect(await viewer.next('error')).toMatchObject({

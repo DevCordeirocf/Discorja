@@ -537,9 +537,15 @@ export function createSignalingServer(options: SignalingOptions = {}): {
     if (room.viewers.delete(client.id))
       send(room.host, { type: 'viewer-left', peerId: client.id });
   };
+  /** A room is in use while someone besides the host is in it or a screen is shared. */
+  const inUse = (room: Room) =>
+    room.viewers.size > 0 || room.sharing || room.publications.size > 0;
   const expireRooms = () => {
-    for (const room of rooms.values())
-      if (now() >= room.expiresAt) closeRoom(room, 'expired');
+    for (const room of rooms.values()) {
+      // The TTL only runs while the room is idle; any use renews it.
+      if (inUse(room)) room.expiresAt = Math.max(room.expiresAt, now() + ttl);
+      else if (now() >= room.expiresAt) closeRoom(room, 'expired');
+    }
     for (const client of sessions.values())
       if (
         client.disconnectedAt !== undefined &&

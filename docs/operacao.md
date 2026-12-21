@@ -60,7 +60,7 @@ Para cada cenário, registre **passou/falhou/não executado**, duração, quanti
 
 Na versão 0.8.1, use **Configurações → Salvar logs de erros** depois da ocorrência. Atualize também o servidor para registrar motivo e duração do encerramento. Consulte [logs.md](logs.md) para localização dos arquivos, leitura dos eventos e limites de retenção.
 
-O servidor não tem um limite padrão de 20 minutos, nem encerra a sala apenas porque o dono ficou sozinho. `ROOM_TTL_MS` define a duração máxima desde a criação, mesmo quando há transmissão; o padrão é `14400000` (quatro horas). `RESUME_GRACE_MS=20000` significa **20 segundos para retomar uma conexão interrompida**, não 20 minutos de duração. Uma verificação com relógio simulado cobre salas dos protocolos 1, 2 e 3 após 21 minutos sem mensagens dos participantes e mantém a expiração em quatro horas; isso não reproduz as condições da hospedagem real.
+O servidor não tem um limite padrão de 20 minutos, nem encerra a sala apenas porque o dono ficou sozinho. `ROOM_TTL_MS` define quanto tempo a sala pode ficar sem uso, isto é, só com o dono e sem transmissão; o padrão é `14400000` (quatro horas). Até a versão 0.15.0 do servidor, o prazo contava desde a criação e fechava salas em uso. `RESUME_GRACE_MS=20000` significa **20 segundos para retomar uma conexão interrompida**, não 20 minutos de duração. Uma verificação com relógio simulado cobre salas dos protocolos 1, 2 e 3: a sala continua aberta após 21 minutos sem mensagens e além de quatro horas com um espectador, e expira quatro horas depois de o espectador sair; isso não reproduz as condições da hospedagem real.
 
 Registre a mensagem exata e o horário da queda antes de mudar limites:
 
